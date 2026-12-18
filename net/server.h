@@ -1,7 +1,7 @@
 //处理主逻辑：初始化并启动服务器，epoll架构处理客户端请求
 //通信的细节都属于网络层
 #pragma once
-#include"../../../myhead.h"
+#include"myhead.h"
 //#include"threadpool.h"
 #define SER_IP "172.17.165.43"
 #define SER_PORT 9005

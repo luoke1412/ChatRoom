@@ -1,9 +1,9 @@
 //线程池模块：负责工作线程的创建与销毁，任务队列的管理（入队/出队），以及基于互斥锁和条件变量的线程同步
 #pragma once
-#include"../../../myhead.h"
+#include"myhead.h"
 //#include"service.h"
 #include<atomic>
-#include"myProto.h"
+#include"proto/myProto.h"
 
 class Service;   // 前向声明
 

@@ -12,9 +12,9 @@
 * 数据库表细节确定表结构和报文结构再说
 */
 #pragma once
-#include"../../../myhead.h"
+#include"myhead.h"
 
-#include"myProto.h"
+#include"proto/myProto.h"
 
 class Server;
 

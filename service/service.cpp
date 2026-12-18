@@ -5,7 +5,7 @@
 //   (当前阻塞 fd 下 ret==0=EOF、收满才交任务, 是对的)
 
 #include"service.h"
-#include"server.h"  //要用到发送消息和广播的接口
+#include"net/server.h"  //要用到发送消息和广播的接口
 #include<vector>
 //处理登录
 void Service::handleLogin(int sockfd,MSG&msg_struct)

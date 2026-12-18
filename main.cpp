@@ -1,8 +1,8 @@
 //g++ main.cpp myProto.cpp server.cpp service.cpp threadpool.cpp -pthread
-#include"threadpool.h"
-#include"server.h"
-#include"myProto.h"
-#include"service.h"
+#include"threadpool/threadpool.h"
+#include"net/server.h"
+#include"proto/myProto.h"
+#include"service/service.h"
 using namespace std;
 //遇到的时候再改：除了接收以及socket通信要用，其他情况一律用string
 //1.总结哪些是临界资源

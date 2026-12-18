@@ -1,7 +1,7 @@
 //我要把它封装成真正的应用层协议报文，不是用结构体
 //那么就要解决：怎么分包 / 粘包？怎么跨机器兼容？怎么知道收到了完整的一包？
 #pragma once
-#include"../../../myhead.h"
+#include"myhead.h"
 #define LOGIN 1
 #define CHAT 2
 #define QUIT 3
