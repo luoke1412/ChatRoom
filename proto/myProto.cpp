@@ -4,8 +4,10 @@
 //如果是变长(哪怕我在序列化把temp.append(myname,NAME)改成 temp.append(myname,strlen(myname));
 //那也是变长，反序列化的时候我不知道该读多少长度)
 //序列化
-std::string MSG::serialize() const
+std::string ServerMsg::serialize()
 {
+    settimeStamp();
+    //std::cout<<"settimeStamp:"<<timestamp<<"\n";
     std::string temp="";
     //string& append(const char* s, size_t n);  const char* s:要读数据的起始地址  n:读的字节大小
     //temp.append(reinterpret_cast<const char*>(&body_len),sizeof(type));
@@ -14,7 +16,7 @@ std::string MSG::serialize() const
    
     //单测发现，加之前要把小端变大端
     //std::cout<<"变之前："<<type;
-    int type_=htonl(type);
+    int type_=htonl(type);          //告诉编译器，别管int*类型了，请把这块内存按const char*判断
     temp.append(reinterpret_cast<const char*>(&type_),sizeof(type));
     temp.append(myname,NAME);
     temp.append(toname,NAME);  //定长，虽然有所浪费，但是一定不会出错
@@ -24,7 +26,7 @@ std::string MSG::serialize() const
 }
 
 //反序列化
-void MSG::reserialize(std::string msg_string)
+void ServerMsg::reserialize(std::string msg_string)
 {
     //一步一步解析
     int off=0;
@@ -33,26 +35,54 @@ void MSG::reserialize(std::string msg_string)
     int type_;
     memcpy(&type_,msg_string.c_str()+off,sizeof(int));
     //大端变小端
-    
     type=ntohl(type_);
     //std::cout<<"  变之后："<<type;
     off+=sizeof(int);
-    memcpy(myname,msg_string.c_str()+off,NAME);
-    off+=NAME;
-     memcpy(toname,msg_string.c_str()+off,NAME);
-    off+=NAME;
-     memcpy(text,msg_string.c_str()+off,TEXT);
-    off+=TEXT;
-     memcpy(timestamp,msg_string.c_str()+off,TIME);
+    //剩余的部分按类型分类解析
+    if(type==REGISTER||type==LOGIN)
+    {
+        memcpy(myname,msg_string.c_str()+off,NAME);
+        off+=NAME;
+        memcpy(text,msg_string.c_str()+off,TEXT);
+    }
+    else if(type==CHAT)
+    {
+        memcpy(toname,msg_string.c_str()+off,NAME);
+        off+=NAME;
+        memcpy(text,msg_string.c_str()+off,TEXT);
+    }
 }
 
 
-void MSG::settimeStamp()
+void ServerMsg::settimeStamp()
 {
     time_t now=time(nullptr);
     tm* ltm=localtime(&now);
 
     //组装时间戳  [xxx年-xxx月-xxx日 xxx时:xxx分:xxx秒]
-    snprintf(timestamp,TIME,"[%d年-%d月-%d日 %d时:%d分:%d秒]",ltm->tm_year,ltm->tm_mon,
+    snprintf(timestamp,TIME,"[%d年-%d月-%d日 %d时:%d分:%d秒]",1900+ltm->tm_year,ltm->tm_mon,
     ltm->tm_mday,ltm->tm_hour,ltm->tm_min,ltm->tm_sec);
+}
+
+ServerMsg::ServerMsg(int type,std::string myname,std::string toname,std::string text)
+{
+    this->myname[NAME]=0,this->toname[NAME]=0,this->text[TEXT]=0,this->timestamp[TIME]=0;
+    this->type=type;
+    strncpy(this->myname,myname.c_str(),NAME);
+    strncpy(this->toname,toname.c_str(),NAME);
+    strncpy(this->text,text.c_str(),TEXT);
+}
+
+ServerMsg::ServerMsg(){myname[NAME]=0,toname[NAME]=0,text[TEXT]=0,timestamp[TIME]=0;}
+
+int clientMsgLen(int type)
+{
+    if(type==REGISTER||type==LOGIN) return AUTH_MSG_SIZE;
+    else if(type==CHAT) return CHAT_MSG_SIZE;
+    else if(type==QUIT||type==HEARTBEAT) return CTRL_MSG_SIZE;
+    else 
+    {
+        std::cerr<<"error type\n";
+        return -1;
+    }
 }

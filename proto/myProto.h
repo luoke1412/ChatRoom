@@ -2,41 +2,76 @@
 //那么就要解决：怎么分包 / 粘包？怎么跨机器兼容？怎么知道收到了完整的一包？
 #pragma once
 #include"myhead.h"
-#define LOGIN 1
-#define CHAT 2
-#define QUIT 3
-#define REGISTER 4 //注册功能
+#define REGISTER 1 //注册功能
+#define LOGIN 2
+#define CHAT 3
+#define QUIT 4
 #define ERROR 5  //错误报文
+#define HEARTBEAT 6 //心跳报文
 
 
 #define NAME 128 //定义最大名称：如果客户端输入超过了，会提示重新输入
 #define TEXT 128 //定义最大消息输入量：如果客户端输入超过了，会提示重新输入
 #define TIME 128
-#define MAX_MSG_SIZE NAME+TEXT+2*sizeof(int)+TIME
-
-//网络聊天室--->任务消息的三种类型，对应三种不同的处理 
-
-//封装一个消息类型
-struct MSG
+#define SERVER_MSG_SIZE NAME*2+TEXT+sizeof(int)+TIME
+#define AUTH_MSG_SIZE NAME+TEXT+sizeof(int)
+#define CHAT_MSG_SIZE NAME+TEXT+sizeof(int)
+#define CTRL_MSG_SIZE sizeof(int)
+//封装客户端报文(三类)
+/*REGISTER,LOGIN*/
+struct AuthMsg
 {
-    //int body_len; //正文实际长度：
-    int type;  //消息类型
-    //设置成定长，方便解析
-    char myname[NAME];  //如果是聊天室，没有ID那怎么行
-    char toname[NAME];  //目标用户的ID，为"ALL"则为广播(用ID来指代客户端，上层不需要知道对方的IP)
-    char text[TEXT];  //消息正文/ 密码
-    char timestamp[TIME]; // 发送时间戳 类似格式：[xxx年-xxx月-xxx日 xxx时:xxx分:xxx秒]
+    int type;
+    //我的用户名
+    char myname[NAME+1];
+    char passwd[TEXT+1];
+};
 
-     //这里再补充两个方法，用于提高传输效率
+/*CHAT*/
+struct ChatMsg
+{
+    int type;
+    //对方的用户名
+    char toname[NAME+1];
+    char text[TEXT+1];
+};
+/*ERROR,HEARTBEAT*/
+struct CtrlMsg
+{
+    int type;
+};
+
+//服务器报文(只有一类) 要问为什么不能复用AuthMsg，其实可以，但是客户端要同意接收那么多字节啊
+struct ServerMsg
+{
+    //消息类型
+    int type;  
+    //我的用户名(ID)
+    char myname[NAME+1];
+    //目标用户的ID，为"ALL"则为广播(用ID来指代客户端，上层不需要知道对方的IP)
+    char toname[NAME+1];  
+    //消息正文/ 密码，由协议类型决定
+    char text[TEXT+1];  
+    // 发送时间戳 类似格式：[xxx年-xxx月-xxx日 xxx时:xxx分:xxx秒]
+    char timestamp[TIME+1]; 
+
+    //这里再补充两个方法，用于提高传输效率
     //序列化和反序列化：
     //定义： 序列化是将对象转换为可存储或传输的字节流或文本格式（如 JSON、二进制），
     //反序列化则是将这些数据恢复为原始对象的过程
 
     //序列化：将结构体转化为字符串
-    std::string serialize()const; 
+    std::string serialize(); 
 
      //反序列化：将string字符串恢复为结构体：接收之后用
     void reserialize(std::string msg_string);
+    //将当前时间转化为字符串
+    void settimeStamp();  
 
-    void settimeStamp();  //将时间转化为字符串
+    ServerMsg();
+
+    ServerMsg(int type,std::string myname,std::string toname,std::string text);
 };
+ 
+ //通过协议类型查询协议长度，唯一知道[哪种 type 多长]，作为网络层的接口
+ int clientMsgLen(int type);
