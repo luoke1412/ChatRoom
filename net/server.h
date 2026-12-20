@@ -9,7 +9,7 @@
 
 class threadPool;
 
-struct MSG;
+struct ServerMsg;
 
 class Server
 {
@@ -20,10 +20,11 @@ class Server
     socklen_t slen;
     
     //定义一个标志表示是否启动
-    bool running;  
+    std::atomic_bool running;  
 
     //epoll相关
     int epfd;  //epoll树的句柄
+    struct epoll_event ev;
     epoll_event evs[1024]; //定义存储触发事件信息的容器(一次可能有多个事件触发)
 
     //sockaddr_in cli_sockaddr[1024];  //存储客户端套接字地址，下标表示通信用的套接字，默认值是？
@@ -58,10 +59,13 @@ public:
     // void MessageForward(MSG&msg_struct);
 
 
-    //因为涉及到处理粘包和半包，封装一个发送和接收的接口(因为不关注发给谁，发什么内容，只管发送本身，可以留)
-    void send_msg(int sockfd,const char*buf);
+    //因为涉及到处理粘包和半包，封装一个发送接口(因为不关注发给谁，发什么内容，只管发送本身)
+    void sendMsg(int sockfd,const char*buf);
+    //接收客户端报文(网络层主线程用)
+    void recvMsg(char*buf,int&rd,int&msg_len,int evfd);
 
-    //void recv_msg()  用不上
+    //封装处理客户端连接断开的方法
+    void dealDisconnect(int evfd);
 };
 
 
