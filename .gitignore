@@ -1,0 +1,6 @@
+config/mysql_pool_json
+config/redis_pool_json
+test/
+*.out
+*.o
+*.asan

@@ -35,7 +35,7 @@ class Server
     //很明显，可读可写，是临界资源，需要保护
     std::mutex mutex;
 
-    void startServer(); //初始化服务器
+    void initServer(); //初始化服务器
 
 
     //处理依赖倒置的接口(不暴露业务层细节)

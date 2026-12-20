@@ -1,6 +1,6 @@
 #include"server.h"
 #include"threadpool/threadpool.h"
-void Server::startServer()//初始化服务器
+void Server::initServer()//初始化服务器
 {
    //1.创建套接字
     sfd=socket(AF_INET,SOCK_STREAM,0);
@@ -38,7 +38,7 @@ void Server::startServer()//初始化服务器
 }
 Server::Server()
 {
-    startServer();
+    initServer();
 }
 Server::~Server()
 {
@@ -107,7 +107,7 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
                 
 
                 //把新的套接字注册到epoll树上
-                 struct epoll_event ev;
+                struct epoll_event ev;
                 ev.events=EPOLLIN; 
                 ev.data.fd=newfd;
 

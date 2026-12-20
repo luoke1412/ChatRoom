@@ -1,0 +1,23 @@
+{
+  "pool": {
+    "initSize": 5,
+    "maxSize": 10
+  },
+  "inspect": {
+    "inspectIntervalSec": 15,
+    "maxIdleSec": 60,
+    "pingTimeoutSec": 1
+  },
+  "timeout": {
+    "acquireTimeoutMs": 3000,
+    "connectTimeoutSec": 2
+  },
+  "mysql": {
+    "host": "",
+    "port": "",
+    "user": "",
+    "passwd": "",
+    "db": "",
+    "character_set": ""
+  }
+}
