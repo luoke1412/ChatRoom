@@ -25,6 +25,37 @@ struct AuthMsg
     //我的用户名
     char myname[NAME+1];
     char passwd[TEXT+1];
+
+    /**
+     * 参数：无
+     * 返回值：无
+     * 函数作用：默认构造：type 置 0，数组尾位补 '\0'，保证 C 字符串合法
+     */
+    AuthMsg();
+
+    /**
+     * 参数1：type —— 报文类型（REGISTER / LOGIN）
+     * 参数2：myname —— 用户名，超过 NAME 字节被截断
+     * 参数3：passwd —— 密码，超过 TEXT 字节被截断
+     * 返回值：无
+     * 函数作用：填字段，保证每个数组尾位是 '\0'
+     */
+    AuthMsg(int type, std::string myname, std::string passwd);
+
+    /**
+     * 参数：无
+     * 返回值：定长 AUTH_MSG_SIZE（260）字节的线上字节串：
+     *         type 按大端 4 字节，myname 128 字节，passwd 128 字节（不带宽字符的尾位 '\0'）
+     * 函数作用：AuthMsg → 字节流（客户端发 / 服务器单测用）
+     */
+    std::string serialize();
+
+    /**
+     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 260 字节字节串
+     * 返回值：无
+     * 函数作用：字节流 → AuthMsg：type 大端转主机序，字段 memcpy 后补尾位 '\0'
+     */
+    void reserialize(const std::string& msg_string);
 };
 
 /*CHAT*/
@@ -34,11 +65,71 @@ struct ChatMsg
     //对方的用户名
     char toname[NAME+1];
     char text[TEXT+1];
+
+    /**
+     * 参数：无
+     * 返回值：无
+     * 函数作用：默认构造：type 置 0，数组尾位补 '\0'，保证 C 字符串合法
+     */
+    ChatMsg();
+
+    /**
+     * 参数1：type —— 报文类型（CHAT）
+     * 参数2：toname —— 接收方用户名，超过 NAME 字节被截断
+     * 参数3：text —— 消息正文，超过 TEXT 字节被截断
+     * 返回值：无
+     * 函数作用：填字段，保证每个数组尾位是 '\0'
+     */
+    ChatMsg(int type, std::string toname, std::string text);
+
+    /**
+     * 参数：无
+     * 返回值：定长 CHAT_MSG_SIZE（260）字节的线上字节串：
+     *         type 按大端 4 字节，toname 128 字节，text 128 字节（不含尾位 '\0'）
+     * 函数作用：ChatMsg → 字节流（客户端发 / 服务器单测用）
+     */
+    std::string serialize();
+
+    /**
+     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 260 字节字节串
+     * 返回值：无
+     * 函数作用：字节流 → ChatMsg：type 大端转主机序，字段 memcpy 后补尾位 '\0'
+     */
+    void reserialize(const std::string& msg_string);
 };
-/*ERROR,HEARTBEAT*/
+
+/*QUIT,HEARTBEAT(客户端发出的控制类)*/
 struct CtrlMsg
 {
     int type;
+
+    /**
+     * 参数：无
+     * 返回值：无
+     * 函数作用：默认构造：type 置 0
+     */
+    CtrlMsg();
+
+    /**
+     * 参数1：type —— 报文类型（QUIT / HEARTBEAT）
+     * 返回值：无
+     * 函数作用：按类型构造控制报文
+     */
+    CtrlMsg(int type);
+
+    /**
+     * 参数：无
+     * 返回值：定长 CTRL_MSG_SIZE（4）字节的线上字节串：type 按大端
+     * 函数作用：CtrlMsg → 字节流
+     */
+    std::string serialize();
+
+    /**
+     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 4 字节字节串
+     * 返回值：无
+     * 函数作用：字节流 → CtrlMsg：type 大端转主机序
+     */
+    void reserialize(const std::string& msg_string);
 };
 
 //服务器报文(只有一类) 要问为什么不能复用AuthMsg，其实可以，但是客户端要同意接收那么多字节啊

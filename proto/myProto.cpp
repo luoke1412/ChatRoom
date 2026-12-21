@@ -60,29 +60,148 @@ void ServerMsg::settimeStamp()
     tm* ltm=localtime(&now);
 
     //组装时间戳  [xxx年-xxx月-xxx日 xxx时:xxx分:xxx秒]
-    snprintf(timestamp,TIME,"[%d年-%d月-%d日 %d时:%d分:%d秒]",1900+ltm->tm_year,ltm->tm_mon,
+    //注意 tm_year 是从 1900 起算，tm_mon 是 0~11，都要换算
+    snprintf(timestamp,TIME,"[%d年-%d月-%d日 %d时:%d分:%d秒]",1900+ltm->tm_year,ltm->tm_mon+1,
     ltm->tm_mday,ltm->tm_hour,ltm->tm_min,ltm->tm_sec);
 }
 
 ServerMsg::ServerMsg(int type,std::string myname,std::string toname,std::string text)
 {
-    this->myname[NAME]=0,this->toname[NAME]=0,this->text[TEXT]=0,this->timestamp[TIME]=0;
+    // 先把整块数组清零再拷：不然字符串后面的剩余字节是栈上脏数据，会跟着 serialize 发上网络
+    memset(this->myname,0,sizeof(this->myname));
+    memset(this->toname,0,sizeof(this->toname));
+    memset(this->text,0,sizeof(this->text));
+    memset(this->timestamp,0,sizeof(this->timestamp));
     this->type=type;
     strncpy(this->myname,myname.c_str(),NAME);
     strncpy(this->toname,toname.c_str(),NAME);
     strncpy(this->text,text.c_str(),TEXT);
 }
 
-ServerMsg::ServerMsg(){myname[NAME]=0,toname[NAME]=0,text[TEXT]=0,timestamp[TIME]=0;}
+ServerMsg::ServerMsg()
+{
+    memset(myname,0,sizeof(myname));
+    memset(toname,0,sizeof(toname));
+    memset(text,0,sizeof(text));
+    memset(timestamp,0,sizeof(timestamp));
+    type=0;
+}
 
 int clientMsgLen(int type)
 {
     if(type==REGISTER||type==LOGIN) return AUTH_MSG_SIZE;
     else if(type==CHAT) return CHAT_MSG_SIZE;
     else if(type==QUIT||type==HEARTBEAT) return CTRL_MSG_SIZE;
-    else 
+    else
     {
         std::cerr<<"error type\n";
         return -1;
     }
+}
+
+// ==================== AuthMsg（REGISTER / LOGIN，260 字节） ====================
+AuthMsg::AuthMsg()
+{
+    type=0;
+    memset(myname,0,sizeof(myname));
+    memset(passwd,0,sizeof(passwd));
+}
+
+AuthMsg::AuthMsg(int type,std::string myname,std::string passwd)
+{
+    this->type=type;
+    memset(this->myname,0,sizeof(this->myname));
+    memset(this->passwd,0,sizeof(this->passwd));
+    strncpy(this->myname,myname.c_str(),NAME);
+    strncpy(this->passwd,passwd.c_str(),TEXT);
+}
+
+std::string AuthMsg::serialize()
+{
+    std::string temp="";
+    int type_=htonl(type);
+    temp.append(reinterpret_cast<const char*>(&type_),sizeof(type));
+    temp.append(myname,NAME);
+    temp.append(passwd,TEXT);
+    return temp;
+}
+
+void AuthMsg::reserialize(const std::string& msg_string)
+{
+    int off=0;
+    int type_;
+    memcpy(&type_,msg_string.c_str()+off,sizeof(int));
+    type=ntohl(type_);
+    off+=sizeof(int);
+    memcpy(myname,msg_string.c_str()+off,NAME);
+    myname[NAME]=0;            // 线上只传 128 字节，本地补尾 0 才是合法 C 字符串
+    off+=NAME;
+    memcpy(passwd,msg_string.c_str()+off,TEXT);
+    passwd[TEXT]=0;
+}
+
+// ==================== ChatMsg（CHAT，260 字节） ====================
+ChatMsg::ChatMsg()
+{
+    type=0;
+    memset(toname,0,sizeof(toname));
+    memset(text,0,sizeof(text));
+}
+
+ChatMsg::ChatMsg(int type,std::string toname,std::string text)
+{
+    this->type=type;
+    memset(this->toname,0,sizeof(this->toname));
+    memset(this->text,0,sizeof(this->text));
+    strncpy(this->toname,toname.c_str(),NAME);
+    strncpy(this->text,text.c_str(),TEXT);
+}
+
+std::string ChatMsg::serialize()
+{
+    std::string temp="";
+    int type_=htonl(type);
+    temp.append(reinterpret_cast<const char*>(&type_),sizeof(type));
+    temp.append(toname,NAME);
+    temp.append(text,TEXT);
+    return temp;
+}
+
+void ChatMsg::reserialize(const std::string& msg_string)
+{
+    int off=0;
+    int type_;
+    memcpy(&type_,msg_string.c_str()+off,sizeof(int));
+    type=ntohl(type_);
+    off+=sizeof(int);
+    memcpy(toname,msg_string.c_str()+off,NAME);
+    toname[NAME]=0;
+    off+=NAME;
+    memcpy(text,msg_string.c_str()+off,TEXT);
+    text[TEXT]=0;
+}
+
+// ==================== CtrlMsg（QUIT / HEARTBEAT，4 字节） ====================
+CtrlMsg::CtrlMsg()
+{
+    type=0;
+}
+
+CtrlMsg::CtrlMsg(int type)
+{
+    this->type=type;
+}
+
+std::string CtrlMsg::serialize()
+{
+    int type_=htonl(type);
+    std::string temp(reinterpret_cast<const char*>(&type_),sizeof(int));
+    return temp;
+}
+
+void CtrlMsg::reserialize(const std::string& msg_string)
+{
+    int type_;
+    memcpy(&type_,msg_string.c_str(),sizeof(int));
+    type=ntohl(type_);
 }
