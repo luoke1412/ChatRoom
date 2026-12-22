@@ -26,6 +26,8 @@
 #include"Connection/MySQLConnection.h"
 #include<vector>
 #include<memory>
+#include<optional>
+#include<string>
  //MYSQL_RES 必须用 mysql_free_result 释放，不能 delete —— 给它配个自定义删除器
 struct MysqlResDeleter
 {
@@ -35,11 +37,15 @@ struct MysqlResDeleter
     }
 };
 using resRtr=std::unique_ptr<MYSQL_RES,MysqlResDeleter>;
+// 预处理查询的结果：一行 = 各列的值(按真实字节长度取成 string，NULL 列给空串)
+using Row=std::vector<std::string>;
+using Rows=std::vector<Row>;
 class MySQLDAO
 {
 
 private:
     MySQLConnection& con;
+    uint32_t last_errno=0;   // 缓存最近一次操作的错误码
 public:
     /**
      * 参数：con 借来的连接(引用，不拥有)
@@ -63,11 +69,37 @@ public:
     bool Update(std::string sql);
 
     /**
+     * 参数1：sql —— 带 ? 占位的 SQL(骨架，值不参加拼串)
+     * 参数2：params —— 按顺序填给各个 ? 的值(个数必须和 ? 的个数一致)
+     * 返回值：true 执行成功；false 连接无效 / 占位符个数对不上 / prepare 或 execute 失败
+     * 函数作用：预处理语句版 Update：mysql_stmt_prepare 把 SQL 骨架解析好，
+     *          每个 ? 用 mysql_stmt_bind_param 单独绑定后 execute。
+     *          值里的引号、反斜杠只是普通数据，拼不进 SQL 语法(没有注入)
+     */
+    bool Update(const std::string& sql,const std::vector<std::string>& params);
+
+    /**
+     * 参数：无
+     * 返回值：最近一次 MySQL API 调用失败时的错误码(mysql_errno)；连接无效或没出过错返回 0
+     * 函数作用：给上层区分失败原因用，例如 1062(ER_DUP_ENTRY) = 唯一键冲突
+     */
+    unsigned int LastErrno() const;
+
+    /**
      * 参数：sql 一条查询 SQL
      * 返回值：结果集智能指针(自动 mysql_free_result)；失败返回空
      * 函数作用：执行查询并取出结果集(mysql_store_result)
      */
     resRtr Select(std::string sql);
+
+    /**
+     * 参数1：sql —— 带 ? 占位的查询 SQL
+     * 参数2：params —— 按顺序填给各个 ? 的值
+     * 返回值：有值 = 结果集(0 行就是空 Rows)；
+     *        nullopt = 查询本身出错(连接坏 / SQL 错 / prepare 或 execute 失败)
+     * 函数作用：预处理语句版 Select：执行后把每行每列按真实字节长度取成 std::string
+     */
+    std::optional<Rows> Select(const std::string& sql,const std::vector<std::string>& params);
 
     /**
      * 参数：sqls 要原子执行的一组 SQL

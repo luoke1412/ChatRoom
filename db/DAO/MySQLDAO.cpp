@@ -25,6 +25,29 @@ struct MySQLThreadGuard
 thread_local MySQLThreadGuard tlsGuard;
 
 // ============================================================
+// 预处理语句(二进制协议)的公共小步骤：给每个 ? 绑一个字符串参数
+// MYSQL_BIND 里的 buffer / length 都是指针，指向的外部内存(参数串、长度数组)必须活到
+// execute 之后，所以 binds / lens 由调用方声明、传引用进来填。
+// mysql_stmt_bind_param 的返回惯例：0 = 成功，非 0 = 失败。
+// ============================================================
+static bool bindStringParams(MYSQL_STMT* stmt, const std::vector<std::string>& params,
+                             std::vector<MYSQL_BIND>& binds, std::vector<unsigned long>& lens)
+{
+    binds.assign(params.size(), MYSQL_BIND{});
+    lens.assign(params.size(), 0);
+    for (size_t i = 0; i < params.size(); i++)
+    {
+        binds[i].buffer_type = MYSQL_TYPE_STRING;
+        binds[i].buffer = const_cast<char*>(params[i].data());
+        binds[i].buffer_length = static_cast<unsigned long>(params[i].size());
+        lens[i] = static_cast<unsigned long>(params[i].size());
+        binds[i].length = &lens[i];
+        binds[i].is_null = nullptr;   // 参数没有 NULL
+    }
+    return mysql_stmt_bind_param(stmt, binds.data()) == 0;
+}
+
+// ============================================================
 // 构造：把池子交出来的抽象连接还原成具体连接(唯一的向下转型关口)
 //
 // [为什么这里用 dynamic_cast，而不是 static_cast]
@@ -67,6 +90,208 @@ bool MySQLDAO::Update(std::string sql)
         return false;
     }
     return true;
+}
+
+
+unsigned int MySQLDAO::LastErrno() const
+{
+     if (con.mysql == nullptr) return 0;
+    if (last_errno!= 0) return last_errno;   // 优先返回语句级错误
+    return mysql_errno(con.mysql);              // 兜底：连接级
+}
+
+
+bool MySQLDAO::Update(const std::string& sql, const std::vector<std::string>& params)
+{
+    last_errno = 0;  //进来重新更新
+
+    if (con.mysql == nullptr)
+    {
+        std::cerr << "[MySQLDAO][Update(params)] 连接无效\n";
+        return false;
+    }
+
+    MYSQL_STMT* stmt = mysql_stmt_init(con.mysql);
+    if (stmt == nullptr)
+    {
+        std::cerr << "[MySQLDAO][Update(params)] mysql_stmt_init 失败: " << mysql_error(con.mysql) << "\n";
+        return false;
+    }
+
+    bool ok = true;
+    if (mysql_stmt_prepare(stmt, sql.c_str(), static_cast<unsigned long>(sql.size())) != 0)
+    {
+        std::cerr << "[MySQLDAO][Update(params)] prepare 失败: " << mysql_stmt_error(stmt) << "\n";
+        ok = false;
+    }
+    else if (mysql_stmt_param_count(stmt) != params.size())
+    {
+        // 占位符和值个数对不上：接着绑会错位，直接拦下
+        std::cerr << "[MySQLDAO][Update(params)] 占位符 " << mysql_stmt_param_count(stmt)
+                  << " 个，参数 " << params.size() << " 个，不一致\n";
+        ok = false;
+    }
+    else
+    {
+        std::vector<MYSQL_BIND> binds;
+        std::vector<unsigned long> lens;
+        if (!params.empty() && !bindStringParams(stmt, params, binds, lens))
+        {
+            std::cerr << "[MySQLDAO][Update(params)] bind_param 失败: " << mysql_stmt_error(stmt) << "\n";
+            ok = false;
+        }
+        else if (mysql_stmt_execute(stmt) != 0)
+        {
+            //获取1062
+           last_errno=mysql_stmt_errno(stmt);
+            std::cerr << "[MySQLDAO][Update(params)] execute 失败: " << mysql_stmt_error(stmt) << "\n";
+            ok = false;
+        }
+    }
+
+    mysql_stmt_close(stmt);
+    return ok;
+}
+
+
+std::optional<Rows> MySQLDAO::Select(const std::string& sql, const std::vector<std::string>& params)
+{
+    if (con.mysql == nullptr)
+    {
+        std::cerr << "[MySQLDAO][Select(params)] 连接无效\n";
+        return std::nullopt;
+    }
+
+    MYSQL_STMT* stmt = mysql_stmt_init(con.mysql);
+    if (stmt == nullptr)
+    {
+        std::cerr << "[MySQLDAO][Select(params)] mysql_stmt_init 失败: " << mysql_error(con.mysql) << "\n";
+        return std::nullopt;
+    }
+
+    Rows rows;
+    bool ok = true;
+
+    if (mysql_stmt_prepare(stmt, sql.c_str(), static_cast<unsigned long>(sql.size())) != 0)
+    {
+        std::cerr << "[MySQLDAO][Select(params)] prepare 失败: " << mysql_stmt_error(stmt) << "\n";
+        ok = false;
+    }
+    else if (mysql_stmt_param_count(stmt) != params.size())
+    {
+        std::cerr << "[MySQLDAO][Select(params)] 占位符 " << mysql_stmt_param_count(stmt)
+                  << " 个，参数 " << params.size() << " 个，不一致\n";
+        ok = false;
+    }
+    else
+    {
+        std::vector<MYSQL_BIND> paramBinds;
+        std::vector<unsigned long> paramLens;
+        if (!params.empty() && !bindStringParams(stmt, params, paramBinds, paramLens))
+        {
+            std::cerr << "[MySQLDAO][Select(params)] bind_param 失败: " << mysql_stmt_error(stmt) << "\n";
+            ok = false;
+        }
+        else if (mysql_stmt_execute(stmt) != 0)
+        {
+            std::cerr << "[MySQLDAO][Select(params)] execute 失败: " << mysql_stmt_error(stmt) << "\n";
+            ok = false;
+        }
+        else
+        {
+            // 结果集有几列：从结果元数据里拿(mysql_stmt_result_metadata 给的 MYSQL_RES 要自己 free)
+            MYSQL_RES* meta = mysql_stmt_result_metadata(stmt);
+            if (meta == nullptr)
+            {
+                std::cerr << "[MySQLDAO][Select(params)] 取结果元数据失败(或这条 SQL 没有结果集): "
+                          << mysql_stmt_error(stmt) << "\n";
+                ok = false;
+            }
+            else
+            {
+                const unsigned int ncols = mysql_num_fields(meta);
+                mysql_free_result(meta);
+
+                // 第一遍绑定：buffer 故意留空(长度 0)。fetch 时 MySQL 仍然会把每格的真实长度
+                // 写进 length、是不是 NULL 写进 is_null，只是数据不搬——我们再按长度去取。
+                std::vector<MYSQL_BIND> resBinds(ncols, MYSQL_BIND{});
+                std::vector<unsigned long> cellLens(ncols, 0);
+                std::unique_ptr<bool[]> isNull(new bool[ncols]());
+                for (unsigned int i = 0; i < ncols; i++)
+                {
+                    resBinds[i].buffer_type = MYSQL_TYPE_STRING;
+                    resBinds[i].buffer = nullptr;
+                    resBinds[i].buffer_length = 0;
+                    resBinds[i].length = &cellLens[i];
+                    resBinds[i].is_null = &isNull[i];
+                }
+
+                if (mysql_stmt_bind_result(stmt, resBinds.data()) != 0)
+                {
+                    std::cerr << "[MySQLDAO][Select(params)] bind_result 失败: " << mysql_stmt_error(stmt) << "\n";
+                    ok = false;
+                }
+                else if (mysql_stmt_store_result(stmt) != 0)
+                {
+                    std::cerr << "[MySQLDAO][Select(params)] store_result 失败: " << mysql_stmt_error(stmt) << "\n";
+                    ok = false;
+                }
+                else
+                {
+                    while (ok)
+                    {
+                        int rc = mysql_stmt_fetch(stmt);
+                        if (rc == MYSQL_NO_DATA) break;
+                        // buffer 是空的，有数据的列都会报截断(MYSQL_DATA_TRUNCATED)：这是预期；
+                        // 其它非 0 才是真错
+                        if (rc != 0 && rc != MYSQL_DATA_TRUNCATED)
+                        {
+                            std::cerr << "[MySQLDAO][Select(params)] fetch 失败: " << mysql_stmt_error(stmt) << "\n";
+                            ok = false;
+                            break;
+                        }
+
+                        Row row;
+                        row.reserve(ncols);
+                        for (unsigned int i = 0; i < ncols; i++)
+                        {
+                            if (isNull[i])
+                            {
+                                row.emplace_back();   // NULL 列按空串给
+                                continue;
+                            }
+                            std::string cell(cellLens[i], '\0');
+                            if (cellLens[i] > 0)
+                            {
+                                // 按这一格的真实长度，把数据从当前行搬进 cell
+                                MYSQL_BIND colBind{};
+                                colBind.buffer_type = MYSQL_TYPE_STRING;
+                                colBind.buffer = &cell[0];
+                                colBind.buffer_length = cellLens[i];
+                                colBind.length = &cellLens[i];
+                                if (mysql_stmt_fetch_column(stmt, &colBind, i, 0) != 0)
+                                {
+                                    std::cerr << "[MySQLDAO][Select(params)] fetch_column 失败: "
+                                              << mysql_stmt_error(stmt) << "\n";
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            row.push_back(std::move(cell));
+                        }
+                        if (ok) rows.push_back(std::move(row));
+                    }
+                }
+            }
+        }
+    }
+
+    mysql_stmt_close(stmt);
+    if (!ok)
+    {
+        return std::nullopt;
+    }
+    return rows;
 }
 
 
