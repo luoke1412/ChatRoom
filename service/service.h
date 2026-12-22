@@ -39,7 +39,7 @@ class Service
     //找到名字后再删上面的表和这张表(fd已经失效了) 而注册信息持久化保存在数据库上的
     std::unordered_map<int,std::string>fd_cliname;  
     //两个哈希表是可读可写的，是临界资源，所以必须加锁
-    std::mutex mutex_cli;
+    std::mutex mtx;
 
 
     /**
@@ -87,6 +87,9 @@ class Service
      *          登录/退出通知和群聊统一用 CHAT 类型，客户端一律当聊天消息显示
      */
     void Broadcast(std::string myname,std::string text);
+
+
+    void sendErrorMsg(int sockfd,std::string errtext);
 
     public:
     /**

@@ -7,6 +7,7 @@
 #include"service.h"
 #include"net/server.h"  //要用到发送消息和广播的接口
 #include<vector>
+#include<mysql/mysqld_error.h>  //ER_DUP_ENTRY(1062)：唯一键冲突
 
 
 void Service::handleRegister(int sockfd,AuthMsg&msg_struct)
@@ -14,16 +15,37 @@ void Service::handleRegister(int sockfd,AuthMsg&msg_struct)
     std::string myname(msg_struct.myname);
     std::string passwd(msg_struct.passwd);
     ServerMsg servermsg;
-    if(myname=="ALL")
+    //0.查数据库前校验：用户名/密码是否为空，用户名是否为ALL,是否已登录，注册在插入时校验
+
+    if(myname.empty()||passwd.empty())
     {
-        servermsg.type=ERROR;
-        strcpy(servermsg.text,"用户名非法：ALL 是群聊保留字");
-        server.sendMsg(sockfd,servermsg.serialize().c_str());
-        return;  
+        if(myname.empty()) sendErrorMsg(sockfd,"用户名不能为空");
+        else if(passwd.empty())   sendErrorMsg(sockfd,"密码不能为空");
+         return;
+    }
+
+    else if(myname=="ALL")
+    {
+        sendErrorMsg(sockfd,"用户名非法：ALL 是群聊保留字");
+        return;
+    }
+
+    // 「已登录」按 fd 查 fd_cliname：这个连接已经登录过就不能再注册(设计 §3.2)
+    //按名字查 cliname_fd不妥，可能会导致一个连接注册多个用户，不安全
+    bool fd_logged=false;
+    {
+            std::lock_guard<std::mutex>lock(mtx);
+            fd_logged=(fd_cliname.find(sockfd)!=fd_cliname.end());
+    }
+    if(fd_logged)
+    {
+            sendErrorMsg(sockfd,"已登录，不能再注册");
+            return;
     }
 
     //1.借连接 → 探活 → INSERT（DB 操作收在作用域里，出了作用域连接就还池，别抱着连接去发消息）
     bool ok=false;
+    unsigned int err_no=0;  // 失败时 DAO 给的最后错误码；出作用域还要用，所以声明在外面
     {
         auto mycon=mypool.acquireCon();
         if(mycon==nullptr)
@@ -38,25 +60,30 @@ void Service::handleRegister(int sockfd,AuthMsg&msg_struct)
         {
             MySQLDAO mydao(*mycon);
             // created_at 列有 DEFAULT CURRENT_TIMESTAMP，不用自己填（填时间戳字符串格式也不对）
-            // TODO 字符串拼接有注入风险，以后换 mysql_real_escape_string / 预处理语句
-            std::string sql="INSERT INTO users (name,passwd) VALUES ('"+myname+"','"+passwd+"')";
-            ok=mydao.Update(sql);
-            // TODO 失败时想区分「用户名已存在(1062)」和别的错，需要 DAO 把 mysql_errno 暴露出来
+            // 预处理语句：? 只是占位，值单独传——引号/反斜杠都只是普通字符，没有注入这回事
+            ok=mydao.Update("INSERT INTO users (name,passwd) VALUES (?,?)",{myname,passwd});
+            // 失败后马上取错误码：这之后连接归还/被借走，同一个句柄上的错误码就不可靠了
+            if(!ok) err_no=mydao.LastErrno();
         }
     }
 
     //2.回包：成功复用 REGISTER 类型，失败 ERROR
-   
+
     strncpy(servermsg.myname,myname.c_str(),NAME);
     if(ok)
     {
         servermsg.type=REGISTER;
         strcpy(servermsg.text,"注册成功，请登录！");
     }
+    else if(err_no==ER_DUP_ENTRY)
+    {
+        servermsg.type=ERROR;
+        strcpy(servermsg.text,"注册失败：用户名已存在");
+    }
     else
     {
         servermsg.type=ERROR;
-        strcpy(servermsg.text,"注册失败：用户名已存在或服务器繁忙");
+        strcpy(servermsg.text,"注册失败：服务器繁忙，请稍后重试");
     }
     server.sendMsg(sockfd,servermsg.serialize().c_str());
 }
@@ -66,6 +93,37 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
 {
     std::string myname(msg_struct.myname);
     std::string passwd(msg_struct.passwd);
+
+    //0.先校验这些东西：用户名/密码是否为空是否重复登录
+    if(myname.empty()||passwd.empty())
+    {
+        if(myname.empty()) sendErrorMsg(sockfd,"用户名不能为空");
+        else if(passwd.empty())   sendErrorMsg(sockfd,"密码不能为空");
+         return;
+    }
+
+    // 「已登录」按 fd 查 fd_cliname(设计 §3.3)：这个连接已经登录过 → 换名字再登也不行
+    //避免一个连接占着多个登录的用户，其他用户就会变成幽灵(在登陆状态但是找不到它，因为哈希表被覆盖)
+    // 名字已被别的连接占着 → 设计定的是顶号(§5)；顶号还没接，先「拒绝」占位
+    bool fd_logged=false;
+    bool name_taken=false;
+    {
+        std::lock_guard<std::mutex>lock(mtx);
+        fd_logged=(fd_cliname.find(sockfd)!=fd_cliname.end());
+        name_taken=(cliname_fd.find(myname)!=cliname_fd.end());
+    }
+    if(fd_logged)
+    {
+       sendErrorMsg(sockfd,"已登录，请勿重复登录");
+         return;
+    }
+    if(name_taken)
+    {
+       // TODO 顶号：锁内查 cliname_fd → 摘旧表两条 → 写新表两条；锁外通知旧连接 + 网络层 closeClient(旧fd)
+       sendErrorMsg(sockfd,"该账号已在线，请先退出原连接");
+         return;
+    }
+
 
     //1.查库验密（同样：连接只在作用域里借，查完就还）
     //  查询本身失败(DB 挂了/拿不到连接) 和 查无此人/密码不对 要分开回不同文案
@@ -84,54 +142,41 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
         else
         {
             MySQLDAO mydao(*mycon);
-            // name 是唯一索引，点查；字符串要用单引号括起来
-            // TODO 字符串拼接有注入风险，以后换 mysql_real_escape_string / 预处理语句
-            std::string sql="SELECT passwd FROM users WHERE name='"+myname+"'";
-            resRtr result=mydao.Select(sql);
-            if(result==nullptr)
+            // name 是唯一索引，点查。预处理语句：? 只是占位，值单独传
+            auto rows=mydao.Select("SELECT passwd FROM users WHERE name=?",{myname});
+            if(!rows)
             {
-                // mysql_store_result 成功时即使 0 行也会返回非空结果集，
-                // 所以 nullptr 只代表查询出错，不是「查无此人」
+                // nullopt = 查询本身出错(连接坏/SQL 错)；
+                // 0 行是「有值但 empty」，不是出错
                 res=AuthRes::dbError;
+            }
+            else if(rows->empty()||(*rows)[0].empty())
+            {
+                // 没这个人 → 和密码错同一个文案，不泄露名字存不存在
+                res=AuthRes::badCredential;
             }
             else
             {
-                // 取一行：没行 = 没这个用户，按「用户名或密码错误」回，不泄露名字存不存在
-                MYSQL_ROW row=mysql_fetch_row(result.get());
-                if(row==nullptr||row[0]==nullptr)
-                {
-                    res=AuthRes::badCredential;
-                }
-                else
-                {
-                    // 密码可能满 128 字节没有 '\0'，按 行数据的真实长度 比，别用 strcmp
-                    unsigned long* lens=mysql_fetch_lengths(result.get());
-                    std::string dbpasswd(row[0],lens[0]);
-                    res=(dbpasswd==passwd)?AuthRes::ok:AuthRes::badCredential;
-                }
+                // DAO 按真实字节长度取出来的 std::string，直接 == 比就行(不用 strcmp)
+                res=((*rows)[0][0]==passwd)?AuthRes::ok:AuthRes::badCredential;
             }
         }
     }
 
     if(res!=AuthRes::ok)
     {
-        ServerMsg errbuf;
-        errbuf.type=ERROR;
         if(res==AuthRes::badCredential)
-            strcpy(errbuf.text,"用户名或密码错误");
+            sendErrorMsg(sockfd,"用户名或密码错误");
         else
-            strcpy(errbuf.text,"服务器繁忙，请稍后重试");
-        server.sendMsg(sockfd,errbuf.serialize().c_str());
+           sendErrorMsg(sockfd,"服务器繁忙，请稍后重试");
         return;
     }
-
-    
 
     //2.广播
     Broadcast(myname,"进入聊天室");
     //3.锁内写两张表
     {
-        std::lock_guard<std::mutex>lock(mutex_cli);
+        std::lock_guard<std::mutex>lock(mtx);
         cliname_fd[myname]=sockfd;
         fd_cliname[sockfd]=myname;
     }
@@ -153,12 +198,19 @@ void Service::handleChat(int sockfd,ChatMsg&msg_struct)
 {
       std::string toname(msg_struct.toname);
       std::string text(msg_struct.text);
+      //0.发送前校验：toname/text是否为空
+      if(toname.empty()||text.empty())
+      {
+        if(toname.empty()) sendErrorMsg(sockfd,"接收方用户名不能为空");
+        else if(text.empty())   sendErrorMsg(sockfd,"正文不能为空");
+        return;
+      }
 
       //1.锁内一次查完：发送者真名(fd→name) + 接收方 fd(name→fd)，全部拿快照
       std::string myname;      // 空 = 这个 fd 没登录
       int target_fd=-1;        // -1 = 对方不在线
       {
-          std::lock_guard<std::mutex>lock(mutex_cli);
+          std::lock_guard<std::mutex>lock(mtx);
           auto it_me=fd_cliname.find(sockfd);
           if(it_me!=fd_cliname.end())
           {
@@ -172,10 +224,7 @@ void Service::handleChat(int sockfd,ChatMsg&msg_struct)
       //2.未登录 → ERROR
       if(myname.empty())
       {
-          ServerMsg err_struct;
-          err_struct.type=ERROR;
-          strcpy(err_struct.text,"未登录，请先登录");
-          server.sendMsg(sockfd,err_struct.serialize().c_str());
+          sendErrorMsg(sockfd,"未登录，请先登录");
           return;
       }
 
@@ -209,16 +258,13 @@ void Service::handleQuit(int sockfd,CtrlMsg&msg_struct)
     //1.锁内按 fd 查真名
     std::string myname;
     {
-        std::lock_guard<std::mutex>lock(mutex_cli);
+        std::lock_guard<std::mutex>lock(mtx);
         auto it=fd_cliname.find(sockfd);
         if(it!=fd_cliname.end()) myname=it->second;
     }
     if(myname.empty())  // 没登录过，没什么可退的
     {
-        ServerMsg err;
-        err.type=ERROR;
-        strcpy(err.text,"未登录");
-        server.sendMsg(sockfd,err.serialize().c_str());
+        sendErrorMsg(sockfd,"未登录状态，无退出");
         return;
     }
 
@@ -246,7 +292,7 @@ void Service::delLoginuser(int fd)
 {
    
   {
-    std::lock_guard<std::mutex>lock(mutex_cli);
+    std::lock_guard<std::mutex>lock(mtx);
       if(fd_cliname.find(fd)==fd_cliname.end()) return;
       if(cliname_fd.find(fd_cliname[fd])!=cliname_fd.end())
       cliname_fd.erase(fd_cliname[fd]); 
@@ -272,7 +318,7 @@ void Service::Broadcast(std::string myname,std::string text)
     //发送是系统调用很慢，甚至网络不好/缓冲区会阻塞，不要放到锁里面
     std::vector<int>sockfdSet; //提前存储
     {
-        std::lock_guard<std::mutex>lock(mutex_cli);
+        std::lock_guard<std::mutex>lock(mtx);
 
         for(auto&c:fd_cliname)
         {
@@ -287,6 +333,13 @@ void Service::Broadcast(std::string myname,std::string text)
     }
 }
 
+void Service::sendErrorMsg(int sockfd,std::string errtext)
+{
+    ServerMsg err_struct;
+    err_struct.type=ERROR;
+    strncpy(err_struct.text,errtext.c_str(),TEXT);
+    server.sendMsg(sockfd,err_struct.serialize().c_str());
+}
 
 void  Service::dispatch(std::string msg_string,int sockfd)
 {
@@ -340,7 +393,8 @@ void  Service::dispatch(std::string msg_string,int sockfd)
         // TODO HEARTBEAT：回 ServerMsg(type=HEARTBEAT) 的 ack + 续 Redis TTL + 更新 last_active
 
         default:
-            std::cout<<"非法消息类型!\n";
+            std::cerr<<"[Service][dispatch] 非法消息类型: type="<<type<<", fd="<<sockfd<<"\n";
+            sendErrorMsg(sockfd,"非法消息类型");
             break;
 
     }
