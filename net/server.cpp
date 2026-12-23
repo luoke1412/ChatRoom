@@ -43,8 +43,8 @@ Server::Server()
 Server::~Server()
 {
     //关闭之前其实可以给所有客户端发消息先发消息
-    close(sfd);
-    close(epfd);
+    if(sfd!=-1) close(sfd);
+    if(epfd!=-1) close(epfd);
 }
 void Server::run(threadPool&pool) //启动服务器(epoll架构)
 {
@@ -125,9 +125,13 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
                 recvMsg(buf,rd,msg_len,evfd);
                 //2.然后添加到任务队列里面(注意把文件描述符传进去)
                 //if(ret!=0&&ret!=-1)pool.addTask(evfd,buf);   !!!!危险，这个数组是在网络层栈内存里啊
-                std::string msg_string(buf,msg_len); //内部字符数组是堆内存
-                 if(msg_len>0)pool.addTask(evfd,std::move(msg_string)); 
-                                                        //拷贝开销大，引用但这是栈内存，所以用移动构造/右值引用
+                //注意先判 msg_len>0 再构造 string：收包失败时 msg_len==-1，
+                //会变成 string(buf,(size_t)-1) 去申请一块天文数字的内存
+                if(msg_len>0)
+                {
+                    std::string msg_string(buf,msg_len); //内部字符数组是堆内存
+                    pool.addTask(evfd,std::move(msg_string));
+                }
             }
         }
     }
@@ -162,7 +166,7 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
             int ret=recv(evfd,buf+rd,msg_len-rd,0);
             if(ret==0) //这是在接收缓冲区收到了EOF，说明断开了(很有可能报文还没传完客户端就宕机了)
             {
-                dealDisconnect(evfd);
+                handlePeerDisconnect(evfd);
                 msg_len=-1;
                 return ;
             }
@@ -179,7 +183,7 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
             int ret=recv(evfd,buf+rd,sizeof(int)-rd,0);
             if(ret==0) //这是在接收缓冲区收到了EOF，说明断开了
             {
-                dealDisconnect(evfd);
+                handlePeerDisconnect(evfd);
                  msg_len=-1;
                return ;
             }
@@ -198,7 +202,7 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
                 msg_len=clientMsgLen(ntohl(net_type));
                 if(msg_len==-1) //非法报文，断连
                 {
-                    dealDisconnect(evfd);
+                    handlePeerDisconnect(evfd);
                     return;
                 }
             }
@@ -207,7 +211,23 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
 }
 
 
- void Server::dealDisconnect(int evfd)
+ void Server::handlePeerDisconnect(int evfd)
+ {
+    //先把epoll树注册的给删掉
+    epoll_ctl(epfd,EPOLL_CTL_DEL,evfd,&ev);
+    printf("[%d]节点销毁",evfd);
+
+    {
+        std::lock_guard<std::mutex>lock(mutex);
+        cli_sockaddr.erase(evfd); // 删除客户端套接字地址信息
+    }
+    //删除业务层维护的登录注册表
+    onPeerDisconnect(evfd);
+    
+    close(evfd);
+ } 
+
+ void Server::closeClient(int evfd)
  {
      //先把epoll树注册的给删掉
     epoll_ctl(epfd,EPOLL_CTL_DEL,evfd,&ev);
@@ -217,13 +237,11 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
         std::lock_guard<std::mutex>lock(mutex);
         cli_sockaddr.erase(evfd); // 删除客户端套接字地址信息
     }
-    //删除业务层维护的登录注册表
-    disconnect(evfd);
-    
     close(evfd);
  }
 
- void Server::setDisconnect(std::function<void(int)>func)
+ void Server::setOnPeerDisconnect(std::function<void(int)>func)
  {
-    disconnect=func;
+    onPeerDisconnect=func;
  }
+

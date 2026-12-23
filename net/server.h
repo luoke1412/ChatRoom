@@ -23,7 +23,7 @@ class Server
     std::atomic_bool running;  
 
     //epoll相关
-    int epfd;  //epoll树的句柄
+    int epfd=-1;  //epoll树的句柄(没跑 run() 就是 -1，析构时不能乱 close)
     struct epoll_event ev;
     epoll_event evs[1024]; //定义存储触发事件信息的容器(一次可能有多个事件触发)
 
@@ -39,10 +39,11 @@ class Server
     void initServer(); //初始化服务器
 
 
-    //处理依赖倒置的接口(不暴露业务层细节)
-    std::function<void(int)> disconnect;
+    //处理依赖倒置的接口(不暴露业务层细节) 
+    //作用：通知业务层踢出断开连接的用户
+    std::function<void(int)> onPeerDisconnect;
 public:
-    void setDisconnect(std::function<void(int)>func);
+    void setOnPeerDisconnect(std::function<void(int)>func);
 
     Server();
     ~Server();
@@ -64,8 +65,10 @@ public:
     //接收客户端报文(网络层主线程用)
     void recvMsg(char*buf,int&rd,int&msg_len,int evfd);
 
-    //封装处理客户端连接断开的方法
-    void dealDisconnect(int evfd);
+    //封装处理服务器主动关闭客户端连接的方法
+    void handlePeerDisconnect(int evfd);
+    //封装服务器处理顶号断连的方法(不能通知业务层)
+    void closeClient(int evfd);
 };
 
 

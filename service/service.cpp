@@ -103,27 +103,18 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
     }
 
     // 「已登录」按 fd 查 fd_cliname(设计 §3.3)：这个连接已经登录过 → 换名字再登也不行
-    //避免一个连接占着多个登录的用户，其他用户就会变成幽灵(在登陆状态但是找不到它，因为哈希表被覆盖)
+    //避免一个连接占着多个登录的用户，其他用户就会变成幽灵(在登陆状态但是找不到它，因为fd_cliname哈希表被覆盖)
     // 名字已被别的连接占着 → 设计定的是顶号(§5)；顶号还没接，先「拒绝」占位
     bool fd_logged=false;
-    bool name_taken=false;
     {
         std::lock_guard<std::mutex>lock(mtx);
         fd_logged=(fd_cliname.find(sockfd)!=fd_cliname.end());
-        name_taken=(cliname_fd.find(myname)!=cliname_fd.end());
     }
     if(fd_logged)
     {
        sendErrorMsg(sockfd,"已登录，请勿重复登录");
          return;
     }
-    if(name_taken)
-    {
-       // TODO 顶号：锁内查 cliname_fd → 摘旧表两条 → 写新表两条；锁外通知旧连接 + 网络层 closeClient(旧fd)
-       sendErrorMsg(sockfd,"该账号已在线，请先退出原连接");
-         return;
-    }
-
 
     //1.查库验密（同样：连接只在作用域里借，查完就还）
     //  查询本身失败(DB 挂了/拿不到连接) 和 查无此人/密码不对 要分开回不同文案
@@ -172,18 +163,32 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
         return;
     }
 
-    //2.广播
-    Broadcast(myname,"进入聊天室");
-    //3.锁内写两张表
+   
+    //2.锁内写两张表
+    int oldfd=-1;
     {
+        //锁内获取旧fd，删表，覆盖，锁外判断是否断连
         std::lock_guard<std::mutex>lock(mtx);
+        if(cliname_fd.find(myname)!=cliname_fd.end())
+        {
+            oldfd=cliname_fd[myname];
+            fd_cliname.erase(oldfd);
+        }
         cliname_fd[myname]=sockfd;
         fd_cliname[sockfd]=myname;
     }
-
-    //4.复用报文类型回复客户
+      
+    //3.复用报文类型回复客户
     ServerMsg okmsg(LOGIN,"","","登录成功!");
     server.sendMsg(sockfd,okmsg.serialize().c_str());
+
+     //4.广播/处理旧连接
+    if(oldfd==-1)Broadcast(myname,"进入聊天室");
+    else 
+    {
+        sendErrorMsg(oldfd,"账号在其他地方登录");
+        server.closeClient(oldfd);
+    }
 
     // TODO 离线消息：登录成功后锁外循环 LPOP offline:msg:{myname} 逐条推送
     // TODO Redis 在线态：SET online:user:{myname} + TTL 90s
