@@ -41,6 +41,25 @@ public:
 
     /*
      * 参数 key：键名
+     * 参数 value：要写入的值
+     * 参数 ttl_sec：过期秒数（必须 > 0）
+     * 返回值：true 设置成功；false 失败
+     * 作用：SET key value EX ttl_sec，写入字符串并同时挂上过期时间
+     *      （一条命令原子完成：不会出现 key 写了却没挂 TTL 的中间态）
+     */
+    bool Set(const std::string& key, const std::string& value, int ttl_sec);
+
+    /*
+     * 参数 key：键名
+     * 参数 ttl_sec：新的过期秒数（必须 > 0）
+     * 返回值：true 键存在且过期时间已刷新；false 键不存在或命令失败
+     * 作用：EXPIRE key ttl_sec，只刷新过期时间不动值（心跳续期用）
+     *      注意：key 已经不存在时 EXPIRE 返回 0 → 给 false，不会把 key 变回来
+     */
+    bool Expire(const std::string& key, int ttl_sec);
+
+    /*
+     * 参数 key：键名
      * 参数 value：查询结果会填到这里
      * 返回值：true key 存在且读取成功；false key 不存在或失败
      * 作用：GET key，读取一个字符串
@@ -119,6 +138,14 @@ public:
      * 作用：EXISTS key，判断键是否存在
      */
     bool ExistsKey(const std::string& key);
+
+    /*
+     * 参数 key：键名
+     * 参数 seconds：查询结果填到这里；-2 键不存在，-1 键存在但没设过期，>=0 剩余秒数
+     * 返回值：true 命令执行成功；false 命令失败（连接断了等）
+     * 作用：TTL key，查 key 还剩多少秒过期（验证心跳续期、写单测用）
+     */
+    bool Ttl(const std::string& key, long long& seconds);
 
 private:
     /*

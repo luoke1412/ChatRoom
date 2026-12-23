@@ -73,6 +73,29 @@ bool RedisDAO::Set(const std::string& key, const std::string& value)
     return ok;
 }
 
+bool RedisDAO::Set(const std::string& key, const std::string& value, int ttl_sec)
+{
+    if (ttl_sec <= 0)
+    {
+        LogError("Set", "ttl_sec 必须 > 0（<=0 服务端会报 invalid expire time）");
+        return false;
+    }
+
+    // SET ... EX：写值和挂过期时间在一条命令里，原子完成
+    redisReply* reply = Command("SET %b %b EX %d",
+                                key.data(), key.size(),
+                                value.data(), value.size(),
+                                ttl_sec);
+    if (reply == nullptr)
+        return false;
+
+    bool ok = (reply->type == REDIS_REPLY_STATUS &&
+               reply->str != nullptr &&
+               strcmp(reply->str, "OK") == 0);
+    freeReplyObject(reply);
+    return ok;
+}
+
 bool RedisDAO::Get(const std::string& key, std::string& value)
 {
     redisReply* reply = Command("GET %b", key.data(), key.size());
@@ -219,6 +242,41 @@ bool RedisDAO::ExistsKey(const std::string& key)
     bool exists = (reply->type == REDIS_REPLY_INTEGER && reply->integer > 0);
     freeReplyObject(reply);
     return exists;
+}
+
+bool RedisDAO::Expire(const std::string& key, int ttl_sec)
+{
+    if (ttl_sec <= 0)
+    {
+        LogError("Expire", "ttl_sec 必须 > 0");
+        return false;
+    }
+
+    redisReply* reply = Command("EXPIRE %b %d", key.data(), key.size(), ttl_sec);
+    if (reply == nullptr)
+        return false;
+
+    // 1 = 键存在，TTL 设上了；0 = 键不存在，什么都没发生
+    bool ok = (reply->type == REDIS_REPLY_INTEGER && reply->integer == 1);
+    freeReplyObject(reply);
+    return ok;
+}
+
+bool RedisDAO::Ttl(const std::string& key, long long& seconds)
+{
+    redisReply* reply = Command("TTL %b", key.data(), key.size());
+    if (reply == nullptr)
+        return false;
+
+    bool ok = false;
+    if (reply->type == REDIS_REPLY_INTEGER)
+    {
+        seconds = reply->integer;   // -2 不存在 / -1 无过期 / >=0 剩余秒数
+        ok = true;
+    }
+
+    freeReplyObject(reply);
+    return ok;
 }
 
 
