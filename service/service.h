@@ -20,6 +20,8 @@
 #include"db/DAO/MySQLDAO.h"
 #include"db/DAO/RedisDAO.h"
 #include"db/ConnectionPool/ConnectionPool.h"
+using Clock=std::chrono::steady_clock;
+constexpr int ttl_sec =90;
 class Server;
 
 class Service
@@ -41,7 +43,9 @@ class Service
     //两个哈希表是可读可写的，是临界资源，所以必须加锁
     std::mutex mtx;
 
-
+    //(新增)维护登录态用户名->redis登录态上次续期的时间点  (!!!还可以拿来判断是否登录) 
+    //好处：续期的频率从此跟心跳频率解耦， 虽然不加，每次用set redis也能扛
+    std::unordered_map<std::string,Clock::time_point>last_Renewal;
     /**
      * 参数1：sockfd —— 发起注册的客户端连接 fd
      * 参数2：msg_struct —— 解析好的 AuthMsg（myname=用户名，passwd=密码）
@@ -71,13 +75,21 @@ class Service
 
     /**
      * 参数1：sockfd —— 发起退出的客户端连接 fd
-     * 参数2：msg_struct —— 解析好的 CtrlMsg（只有 type，名字由服务器按 fd 查）
      * 返回值：无
      * 函数作用：处理退出：按 fd 查真名（未登录回 ERROR）→ delLoginuser 清两张登录表 → 广播 QUIT；
      *          只清业务登录态，不关 fd（QUIT ≠ 断连）
      */
-    void handleQuit(int sockfd,CtrlMsg&msg_struct);  //quit是服务器主动发送退出消息，server那里是掉线，由server通知
+    void handleQuit(int sockfd);  //quit是服务器主动发送退出消息，server那里是掉线，由server通知
 
+    //处理心跳
+    /**
+     * 梳理流程：通过fd查是否登录：
+     * 如果登录，则看是否续期。  如果未登录跳过  无论登录与否，内容都是ACK
+     */
+    void handleHeartBeat(int sockfd);
+
+
+    /*********辅助方法*********** */
     /**
      * 参数1：myname —— 广播者的真名（服务器查出来的，不是客户端填的）
      * 参数2：text —— 正文/提示（如"进入聊天室" / "退出聊天室" / 群聊消息内容）

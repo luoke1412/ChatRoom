@@ -50,11 +50,11 @@ void Service::handleRegister(int sockfd,AuthMsg&msg_struct)
         auto mycon=mypool.acquireCon();
         if(mycon==nullptr)
         {
-            std::cerr<<"[Service][Register] 从连接池拿不到连接\n";
+            std::cerr<<"[Service][Register] 从mysql连接池拿不到连接\n";
         }
         else if(!mycon->Ping())
         {
-            std::cerr<<"[Service][Register] 借到的连接探活失败\n";
+            std::cerr<<"[Service][Register] 借到的mysql连接探活失败\n";
         }
         else
         {
@@ -124,11 +124,11 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
         auto mycon=mypool.acquireCon();
         if(mycon==nullptr)
         {
-            std::cerr<<"[Service][Login] 从连接池拿不到连接\n";
+            std::cerr<<"[Service][Login] 从mysql连接池拿不到连接\n";
         }
         else if(!mycon->Ping())
         {
-            std::cerr<<"[Service][Login] 借到的连接探活失败\n";
+            std::cerr<<"[Service][Login] 借到的mysql连接探活失败\n";
         }
         else
         {
@@ -164,7 +164,7 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
     }
 
    
-    //2.锁内写两张表
+    //2.锁内写三张表
     int oldfd=-1;
     {
         //锁内获取旧fd，删表，覆盖，锁外判断是否断连
@@ -176,6 +176,10 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
         }
         cliname_fd[myname]=sockfd;
         fd_cliname[sockfd]=myname;
+
+        //更新续期时刻表
+        last_Renewal[myname]=Clock::now();
+        
     }
       
     //3.复用报文类型回复客户
@@ -190,8 +194,33 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
         server.closeClient(oldfd);
     }
 
-    // TODO 离线消息：登录成功后锁外循环 LPOP offline:msg:{myname} 逐条推送
-    // TODO Redis 在线态：SET online:user:{myname} + TTL 90s
+    /***************redis离线消息和在线态******************** */
+     
+    auto recon=repool.acquireCon();
+    if(recon==nullptr)
+    {
+        std::cerr<<"[Service][Login] 从连接池拿不到redis连接\n";
+    }
+    else if(!recon->Ping())
+    {
+        std::cerr<<"[Service][Login] 借到的redis连接探活失败\n";
+    }
+    
+    else
+    {
+        RedisDAO redao(*recon);
+
+        // TODO 离线消息：登录成功后锁外循环 LPOP offline:msg:{myname} 逐条推送
+
+        // 6.Redis 在线态：服务器宕机后重启，哈希表内存会丢失，但是可以从reids中找到登录态
+        //内容： SET online:user:{myname} + TTL 90s
+        std::string key="online:user:"+myname;
+        if(!redao.Set(key,"1",ttl_sec))
+        {
+            std::cerr<<"redis Set error\n";
+        }
+    }
+    
 }
 /*
 - 登录那一刻，fd → 名字 还没有，只能靠数据库校验 name + password。验过了才写表。
@@ -256,9 +285,8 @@ void Service::handleChat(int sockfd,ChatMsg&msg_struct)
       }
 }
 
-void Service::handleQuit(int sockfd,CtrlMsg&msg_struct)
+void Service::handleQuit(int sockfd)
 {
-    (void)msg_struct;  // QUIT 只有 type，名字由服务器按 fd 查
 
     //1.锁内按 fd 查真名
     std::string myname;
@@ -273,18 +301,71 @@ void Service::handleQuit(int sockfd,CtrlMsg&msg_struct)
         return;
     }
 
-    //2.清内存两张表（TODO 删 Redis 在线态 online:user:{myname}）
+    //2.清内存三张表+redis在线态 ++广播 xxx 退出成功（不关 fd：QUIT ≠ 断连）
     delLoginuser(sockfd);
-
     //3.复用报文类型回复成功
     ServerMsg okmsg(QUIT,"","","退出成功!");
     server.sendMsg(sockfd,okmsg.serialize().c_str());
-    //4.广播 xxx 退出成功（不关 fd：QUIT ≠ 断连）
-    Broadcast(myname,"退出聊天室");
     
 }
 
+void Service::handleHeartBeat(int sockfd)
+{
+    bool renew=0;
+    std::string myname;
+    {
+        std::unique_lock<std::mutex>lock(mtx);
+        
+        //是否登录
+        if(fd_cliname.find(sockfd)!=fd_cliname.end())
+        {   
+            myname=fd_cliname[sockfd];
+            //继续判断需要续期吗
+            if(last_Renewal.find(myname)==last_Renewal.end()|| 
+            Clock::now()-last_Renewal[myname]>std::chrono::seconds(ttl_sec)/2)
+            {
+                renew=1;
+            }
+        }
+    }
+    
+    if(renew)
+    {
+        //借连接并续期
+        auto recon=repool.acquireCon();
+        if(recon==nullptr)
+        {
+            std::cerr<<"[Service][HeartBeat] 从redis连接池拿不到连接\n";
+        }
+        else if(!recon->Ping())
+        {
+            std::cerr<<"[Service][HeartBeat] 借到的redis连接探活失败\n";
+        }
+        else
+        {
+            RedisDAO redao(*recon);
+            std::string key="online:user:"+myname;
+            // 先只刷 TTL；key 已经不在（过期 / redis 重启过）就重新 SET 自愈
+            bool ok=redao.Expire(key,ttl_sec);
+            if(!ok) ok=redao.Set(key,"1",ttl_sec);
+            if(!ok)
+            {
+                std::cerr<<"[Service][HeartBeat] 在线态续期失败 key="<<key<<"\n";
+            }
+            else
+            {
+                //更新续期时间：真续上了才记账，失败让下一次心跳再试
+                std::lock_guard<std::mutex>lock(mtx);
+                last_Renewal[myname]=Clock::now();
+            }
+        }
+    }
+    
 
+    //发PONG报文，告诉客户端自己活着
+    server.sendMsg(sockfd,ServerMsg(HEARTBEAT,"","","PONG").serialize().c_str());
+
+}
 
 Service::Service(Server&s,ConnectionPool&mypool,ConnectionPool&repool)
 :server(s),mypool(mypool),repool(repool){}
@@ -295,14 +376,36 @@ Service::~Service(){}
 
 void Service::delLoginuser(int fd)
 {
-   
+   std::string myname;
   {
     std::lock_guard<std::mutex>lock(mtx);
       if(fd_cliname.find(fd)==fd_cliname.end()) return;
-      if(cliname_fd.find(fd_cliname[fd])!=cliname_fd.end())
-      cliname_fd.erase(fd_cliname[fd]); 
+      myname=fd_cliname[fd];
+      if(cliname_fd.find(myname)!=cliname_fd.end())
+      cliname_fd.erase(myname); 
+      if(last_Renewal.find(myname)!=last_Renewal.end())
+      last_Renewal.erase(myname); 
       fd_cliname.erase(fd);
   }
+  //删除在线态
+    auto recon=repool.acquireCon();
+    if(recon==nullptr)
+    {
+        std::cerr<<"[Service][delLoginuser] 从redis连接池拿不到连接\n";
+    }
+    else if(!recon->Ping())
+    {
+        std::cerr<<"[Service][delLoginuser] 借到的redis连接探活失败\n";
+    }
+    else
+    {
+        RedisDAO redao(*recon);
+        std::string key="online:user:"+myname;
+        if(!redao.Del(key)) std::cerr<<"[Service][delLoginuser] 删除在线态失败 key="<<key<<"\n";
+    }
+
+    //广播
+     Broadcast(myname,"退出聊天室");
 }
 
 
@@ -389,14 +492,18 @@ void  Service::dispatch(std::string msg_string,int sockfd)
 
         case QUIT:
         {
-            CtrlMsg msg_struct;
-            msg_struct.reserialize(msg_string);
-            handleQuit(sockfd,msg_struct);
+            handleQuit(sockfd);
             break;
         }
 
-        // TODO HEARTBEAT：回 ServerMsg(type=HEARTBEAT) 的 ack + 续 Redis TTL + 更新 last_active
-
+        //HEARTBEAT：回 ServerMsg(type=HEARTBEAT) 的 ack + 续 Redis TTL + 更新 last_active
+        // 网络层每隔几秒过一遍所有连接，now - last_active > 90s → 判死 → close(fd) 
+        // → 走断连回调 → 清表 + 删在线态 + 广播。收到任何报文都该刷新 last_active，不只是心跳。
+        case HEARTBEAT:
+        {
+            handleHeartBeat(sockfd);
+            break;
+        }
         default:
             std::cerr<<"[Service][dispatch] 非法消息类型: type="<<type<<", fd="<<sockfd<<"\n";
             sendErrorMsg(sockfd,"非法消息类型");
