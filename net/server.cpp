@@ -1,5 +1,10 @@
 #include"server.h"
 #include"threadpool/threadpool.h"
+constexpr int kEpollTimeoutMs=1000;   // 兜底唤醒周期，类型是int
+constexpr auto  kScanIt   = std::chrono::milliseconds(1000); //扫表周期，单位是毫秒
+constexpr auto  kIdle   = std::chrono::seconds(90);  // 连接判死时间
+static Clock::time_point last_scan; //上一次扫表时间点
+
 void Server::initServer()//初始化服务器
 {
    //1.创建套接字
@@ -69,15 +74,9 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
 
     while(running) //但是感觉没啥用
     {
-        //定义存储事件信息的容器
-        //epoll_event evs;  可能有多个事件触发，应该用结构体的
-       
-        //epoll_event evs[128];
-
-        //定义存储对方套接字的容器，不然找不到
-        //sockaddr_in cli_sockaddr[128];
         //阻塞等待事件发生,且返回事件数量
-        int num=epoll_wait(epfd,evs,128,-1);
+        //int num=epoll_wait(epfd,evs,128,-1);
+        int num=epoll_wait(epfd,evs,128,kEpollTimeoutMs);
         if(num==-1)
         {
             perror("epoll_wait error");
@@ -99,9 +98,8 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
                 }
                 {
                     std::lock_guard<std::mutex>lock(mutex);
-
                     //存储套接字信息
-                    cli_sockaddr[newfd]=cin;
+                    conStat.insert({newfd,ConStat{cin,std::chrono::steady_clock::now()}});
                 }
                 
                 
@@ -117,6 +115,11 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
             //所以这里的做法是把消息+套接字等等信息打包成任务让线程池处理
             
             else{   //处理任务
+               
+                {
+                     std::lock_guard<std::mutex>lock(mutex);
+                     conStat[evfd].last_active=Clock::now();
+                }
                //1.主线程先接收消息
                //注意：必须在这里就读出类型，避免半包和粘包问题
                 char buf[SERVER_MSG_SIZE];
@@ -133,6 +136,13 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
                     pool.addTask(evfd,std::move(msg_string));
                 }
             }
+        }
+
+        //比较上一次的扫表时间决定是否扫表
+        if(Clock::now()-last_scan>=kScanIt)
+        {
+            checkCon();
+            last_scan=Clock::now(); // 扫完要记账，不然每轮醒来都重扫一遍
         }
     }
 }
@@ -172,7 +182,8 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
             }
             else if(ret==-1)
             {
-                perror("epoll_ctl error");
+                perror("recv error");
+                handlePeerDisconnect(evfd);
                  msg_len=-1;
                 return ;
             }
@@ -184,12 +195,13 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
             if(ret==0) //这是在接收缓冲区收到了EOF，说明断开了
             {
                 handlePeerDisconnect(evfd);
-                 msg_len=-1;
-               return ;
+                msg_len=-1;
+                return ;
             }
             else if(ret==-1)
             {
-                perror("epoll_ctl error");
+                perror("recv error");
+                handlePeerDisconnect(evfd);
                 msg_len=-1;
                 return ;
             }
@@ -219,9 +231,9 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
 
     {
         std::lock_guard<std::mutex>lock(mutex);
-        cli_sockaddr.erase(evfd); // 删除客户端套接字地址信息
+        conStat.erase(evfd); // 删除客户端套接字
     }
-    //删除业务层维护的登录注册表
+    //删除业务层维护的登录表
     onPeerDisconnect(evfd);
     
     close(evfd);
@@ -235,7 +247,7 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
 
     {
         std::lock_guard<std::mutex>lock(mutex);
-        cli_sockaddr.erase(evfd); // 删除客户端套接字地址信息
+        conStat.erase(evfd); // 删除客户端套接字
     }
     close(evfd);
  }
@@ -245,3 +257,35 @@ void Server::recvMsg(char*buf,int&rd,int&msg_len,int evfd)
     onPeerDisconnect=func;
  }
 
+
+  void Server::checkCon()
+  {
+     //存储待删除的套接字
+     std::vector<int>clearCon;
+    {
+        std::unique_lock<std::mutex>lock(mutex);
+        auto it=conStat.begin();
+        while(it!=conStat.end())
+        {
+            if(Clock::now()-it->second.last_active>kIdle)
+            {
+                // epoll_ctl(epfd,EPOLL_CTL_DEL,c.first,&ev);
+                // printf("[%d]节点销毁",c.first);  别在锁里做
+                clearCon.push_back(it->first); 
+                it=conStat.erase(it); //迭代器失效
+            }
+            else it++;
+        }
+    }
+    for(auto&evfd:clearCon)
+    {
+            //先把epoll树注册的给删掉
+        epoll_ctl(epfd,EPOLL_CTL_DEL,evfd,&ev);
+        printf("[%d]节点销毁",evfd);
+            //删除业务层维护的登录表
+        onPeerDisconnect(evfd);
+        
+        close(evfd);
+    }
+   
+  }

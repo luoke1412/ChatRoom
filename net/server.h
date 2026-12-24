@@ -5,6 +5,7 @@
 //#include"threadpool.h"
 #define SER_IP "172.17.165.43"
 #define SER_PORT 9005
+using Clock=std::chrono::steady_clock;
 //1024
 
 class threadPool;
@@ -32,8 +33,15 @@ class Server
     //1. fd随时都有可能删除，是不连续的，vector作为连续内存，可能浪费空间
     //2. 删除复杂度是O(n)
     //3. fd 会复用，vector 无法区分“有效/无效
-    std::unordered_map<long long,sockaddr_in>cli_sockaddr;
-    //很明显，可读可写，是临界资源，需要保护
+    /*添加last_active属性，表示上一次客户端发来消息的时间，用于比较时间检查连接是否健康。每连接一个时间戳*/
+    struct ConStat  //连接的状态
+    {
+        sockaddr_in cin;  //对端的地址信息
+        Clock::time_point last_active; //对端套接字最后一次发请求的时刻
+    };
+   
+    std::unordered_map<int,ConStat>conStat;
+    //很明显，fd可读可写可删，是临界资源，需要保护
     std::mutex mutex;
 
     void initServer(); //初始化服务器
@@ -69,6 +77,9 @@ public:
     void handlePeerDisconnect(int evfd);
     //封装服务器处理顶号断连的方法(不能通知业务层)
     void closeClient(int evfd);
+
+    //封装扫表检查连接是否健康的方法
+    void checkCon();
 };
 
 
