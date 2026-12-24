@@ -20,26 +20,29 @@ add_executable(server
     service/service.cpp
     threadpool/threadpool.cpp
     proto/myProto.cpp
+    db/Config/MySQLConfig.cpp
+    db/Config/PoolConfig.cpp
+    db/Config/RedisConfig.cpp
+    db/Connection/MySQLConnection.cpp
+    db/Connection/RedisConnection.cpp
+    db/ConnectionPool/ConnectionPool.cpp
+    db/DAO/MySQLDAO.cpp
+    db/DAO/RedisDAO.cpp
 )
-target_include_directories(server PUBLIC . ${MYHEAD_DIR})
-target_link_libraries(server PRIVATE pthread)
+# db/ 自己是一棵小树：db 里的头互相用 "Connection/AbstractConnection.h" 这种
+# 相对 db 根的写法，所以 db 本身也要进 include 路径
+target_include_directories(server PUBLIC . ${MYHEAD_DIR} db)
+target_link_directories(server PRIVATE /usr/local/lib /usr/lib64/mysql)
+target_link_libraries(server PRIVATE pthread hiredis mysqlclient)
+# hiredis 在 /usr/local/lib，不在默认动态库搜索路径里，运行时也带上
+set_target_properties(server PROPERTIES BUILD_RPATH "/usr/local/lib")
 
 # 调试期方便定位,等价于 Makefile 里的 -g -O0
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "")
     target_compile_options(server PRIVATE -g -O0)
 endif()
 
-# ===== 单元测试(test01..test20 按需开) =====
-# 用法:cmake -DENABLE_TESTS=ON ...   或 只建单个:make test01
-option(ENABLE_TESTS "build the test* binaries" OFF)
-if(ENABLE_TESTS)
-    enable_testing()
-    file(GLOB TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test/test*.cpp)
-    foreach(src ${TEST_SOURCES})
-        get_filename_component(name ${src} NAME_WE)
-        add_executable(${name} ${src})
-        target_include_directories(${name} PRIVATE . ${MYHEAD_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test)
-        target_link_libraries(${name} PRIVATE pthread)
-        add_test(NAME ${name} COMMAND ${name})
-    endforeach()
-endif()
+# ===== 单元测试 =====
+# 单测统一走 test/Makefile（make test01 ...），这里不再维护第二套构建。
+# 原因：不同测试要链接不同模块（proto / server / db 池），在 CMake 里重复维护一遍
+# 只会两套口径漂移（之前 test 段就是旧的，编不过）。
