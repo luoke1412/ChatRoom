@@ -200,6 +200,7 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
     if(recon==nullptr)
     {
         std::cerr<<"[Service][Login] 从连接池拿不到redis连接\n";
+
     }
     else if(!recon->Ping())
     {
@@ -210,14 +211,24 @@ void Service::handleLogin(int sockfd,AuthMsg&msg_struct)
     {
         RedisDAO redao(*recon);
 
-        // TODO 离线消息：登录成功后锁外循环 LPOP offline:msg:{myname} 逐条推送
-
-        // 6.Redis 在线态：服务器宕机后重启，哈希表内存会丢失，但是可以从reids中找到登录态
+        // 5.Redis 在线态：服务器宕机后重启，哈希表内存会丢失，但是可以从reids中找到登录态
         //内容： SET online:user:{myname} + TTL 90s
         std::string key="online:user:"+myname;
         if(!redao.Set(key,"1",ttl_sec))
         {
             std::cerr<<"redis Set error\n";
+        }
+
+        // 6. 接受离线消息：登录成功后锁外循环 LPOP offline:msg:{myname} 逐条推送，最多100条
+        key="offline:msg:"+myname;
+        std::string value;
+       
+        redao.LTrim(key,-100,-1);
+        for(int i=0;i<100;i++)
+        {
+            if(!redao.LPop(key,value)) break;
+            if(value.size()==SERVER_MSG_SIZE)server.sendMsg(sockfd,value.c_str());
+            else std::cerr<<"value.size() error\n";
         }
     }
     
@@ -273,15 +284,43 @@ void Service::handleChat(int sockfd,ChatMsg&msg_struct)
       //4.私聊转发：接收方认的是 ServerMsg(516)，不是客户端发的 ChatMsg(260)，
       //  所以要重新造一个 ServerMsg，myname 填服务器查出来的真名（客户端写什么都不算数）
       int fd=target_fd;
+      ServerMsg fwd(CHAT,myname,toname,text);
       if(fd!=-1)
       {
-          ServerMsg fwd(CHAT,myname,toname,text);
           server.sendMsg(fd,fwd.serialize().c_str());  // 锁外发送
       }
       else
       {
           // 按设计：对方不在线不是错误，不报 ERROR
-          // TODO 离线消息：RPUSH offline:msg:{toname} <ServerMsg 序列化字节> + LTRIM 0 99 + EXPIRE 7天
+          // 离线消息：RPUSH offline:msg:{toname} <ServerMsg 序列化字节> + LTRIM -100 -1(留最新100条) + EXPIRE 7天
+            auto recon=repool.acquireCon();
+            if(recon==nullptr) 
+            {
+                std::cerr<<"[Service][Chat] 从redis连接池拿不到连接\n";
+                sendErrorMsg(sockfd,"离线消息添加失败,请稍后重试");
+            }
+            else if(!recon->Ping())
+            {
+                 std::cerr<<"[Service][Chat] 借到的redis连接探活失败\n";
+                sendErrorMsg(sockfd,"离线消息添加失败,请稍后重试");
+            } 
+            else
+            {
+                RedisDAO redao(*recon);
+                std::string key="offline:msg:"+toname;
+                if(!redao.RPush(key,fwd.serialize())) 
+                {
+                    std::cerr<<"[Service][Chat] RPush 离线消息失败\n";
+                    //影响到业务，要发error给客户端
+                    sendErrorMsg(sockfd,"离线消息添加失败,请稍后重试");
+                }
+                else {
+                    if(!redao.Expire(key,604800)) std::cerr<<"[Service][Chat] Expire 离线消息失败\n";
+
+                    //保证最多保存100条最近的离线消息
+                    if(!redao.LTrim(key,-100,-1)) std::cerr<<"[Service][Chat] LTrim 离线消息失败\n";
+                }
+            }
       }
 }
 
