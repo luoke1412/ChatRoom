@@ -57,7 +57,10 @@ void ServerMsg::reserialize(std::string msg_string)
 void ServerMsg::settimeStamp()
 {
     time_t now=time(nullptr);
-    tm* ltm=localtime(&now);
+    // localtime() 返回的是进程内共享的静态缓冲区，多个工作线程同时 serialize 会互相踩（TSan 报 data race）
+    // localtime_r 是线程安全版：结果写进调用方自己的 buf
+    tm tm_buf;
+    tm* ltm=localtime_r(&now,&tm_buf);
 
     //组装时间戳  [xxx年-xxx月-xxx日 xxx时:xxx分:xxx秒]
     //注意 tm_year 是从 1900 起算，tm_mon 是 0~11，都要换算
