@@ -41,20 +41,7 @@ struct AuthMsg
      * 函数作用：填字段，保证每个数组尾位是 '\0'
      */
     AuthMsg(int type, std::string myname, std::string passwd);
-
-    /**
-     * 参数：无
-     * 返回值：定长 AUTH_MSG_SIZE（260）字节的线上字节串：
-     *         type 按大端 4 字节，myname 128 字节，passwd 128 字节（不带宽字符的尾位 '\0'）
-     * 函数作用：AuthMsg → 字节流（客户端发 / 服务器单测用）
-     */
     std::string serialize();
-
-    /**
-     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 260 字节字节串
-     * 返回值：无
-     * 函数作用：字节流 → AuthMsg：type 大端转主机序，字段 memcpy 后补尾位 '\0'
-     */
     void reserialize(const std::string& msg_string);
 };
 
@@ -81,20 +68,7 @@ struct ChatMsg
      * 函数作用：填字段，保证每个数组尾位是 '\0'
      */
     ChatMsg(int type, std::string toname, std::string text);
-
-    /**
-     * 参数：无
-     * 返回值：定长 CHAT_MSG_SIZE（260）字节的线上字节串：
-     *         type 按大端 4 字节，toname 128 字节，text 128 字节（不含尾位 '\0'）
-     * 函数作用：ChatMsg → 字节流（客户端发 / 服务器单测用）
-     */
     std::string serialize();
-
-    /**
-     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 260 字节字节串
-     * 返回值：无
-     * 函数作用：字节流 → ChatMsg：type 大端转主机序，字段 memcpy 后补尾位 '\0'
-     */
     void reserialize(const std::string& msg_string);
 };
 
@@ -102,33 +76,9 @@ struct ChatMsg
 struct CtrlMsg
 {
     int type;
-
-    /**
-     * 参数：无
-     * 返回值：无
-     * 函数作用：默认构造：type 置 0
-     */
     CtrlMsg();
-
-    /**
-     * 参数1：type —— 报文类型（QUIT / HEARTBEAT）
-     * 返回值：无
-     * 函数作用：按类型构造控制报文
-     */
     CtrlMsg(int type);
-
-    /**
-     * 参数：无
-     * 返回值：定长 CTRL_MSG_SIZE（4）字节的线上字节串：type 按大端
-     * 函数作用：CtrlMsg → 字节流
-     */
     std::string serialize();
-
-    /**
-     * 参数1：msg_string —— 网络层按 clientMsgLen 收满的 4 字节字节串
-     * 返回值：无
-     * 函数作用：字节流 → CtrlMsg：type 大端转主机序
-     */
     void reserialize(const std::string& msg_string);
 };
 
