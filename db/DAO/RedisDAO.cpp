@@ -177,6 +177,21 @@ bool RedisDAO::RPop(const std::string& key, std::string& value)
     return ok;
 }
 
+bool RedisDAO::LTrim(const std::string& key, long long start, long long stop)
+{
+    redisReply* reply = Command("LTRIM %b %lld %lld",
+                                key.data(), key.size(), start, stop);
+    if (reply == nullptr)
+        return false;
+
+    // LTRIM 回复 +OK；key 不存在也回 OK（当空列表）
+    bool ok = (reply->type == REDIS_REPLY_STATUS &&
+               reply->str != nullptr &&
+               strcmp(reply->str, "OK") == 0);
+    freeReplyObject(reply);
+    return ok;
+}
+
 bool RedisDAO::HSet(const std::string& key, const std::string& hkey, const std::string& value)
 {
     redisReply* reply = Command("HSET %b %b %b",

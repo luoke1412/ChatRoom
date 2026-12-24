@@ -99,6 +99,21 @@ public:
     bool RPop(const std::string& key, std::string& value);
 
     /*
+     * 参数 key：列表的键名
+     * 参数 start：保留区间的起始下标（0 是第一项；负数从尾部数，-1 是最后一项）
+     * 参数 stop：保留区间的结束下标（含）
+     * 返回值：true 裁剪成功（key 不存在也算成功，Redis 当空列表处理）；false 命令失败
+     * 作用：LTRIM key start stop，只保留 [start, stop] 区间，区间外全部弹出
+     *      （是「保留区间」不是「删除区间」，和直觉相反，别传反了）
+     *
+     *      按队列用法看（RPUSH 入队到队尾、LPOP 出队从队头）：
+     *        列表 = [最早 ... 最新]，下标 0 = 最早（队头），-1 = 最新（队尾）
+     *        LTrim(key, 0, 99)     保留最早的 100 条 —— 新进来的反而会被砍掉
+     *        LTrim(key, -100, -1)  保留最新的 100 条 —— 老的挤掉（离线消息上限用这个）
+     */
+    bool LTrim(const std::string& key, long long start, long long stop);
+
+    /*
      * 参数 key：哈希表的键名
      * 参数 hkey：哈希表中的字段名
      * 参数 value：字段的值
