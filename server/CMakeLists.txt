@@ -6,32 +6,32 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # 让 C/C++ 语言服务读 compile_commands.json 做补全/红线
 
-# 两个 include 根:
-#   .                         -> 解决 net/server.h, threadpool/threadpool.h, proto/myProto.h ...
-#   ${CMAKE_CURRENT_SOURCE_DIR}/../../.. (= cppcode 根) -> 解决裸的 myhead.h(server.h 里写 #include"myhead.h")
-# 用相对路径算出来,这样在 WSL 里从 /mnt/d/... 配的时候算出来是 /mnt/d/cppcode,
-# VS 才能把编译参数里的 /mnt/d 映射回 D:\ 做 IntelliSense。
+# 源码根：server/code（源码都挪进 code/ 了）
+set(SRC_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/code)
+
+# include 根:
+#   ${SRC_ROOT}       -> 解决 net/server.h, threadpool/threadpool.h, proto/myProto.h ...
+#   ${SRC_ROOT}/db    -> db/ 自己是一棵小树，db 里的头互相用 "Connection/AbstractConnection.h" 这种相对 db 根的写法
+#   ${MYHEAD_DIR}     -> 解决裸的 myhead.h(server.h 里写 #include"myhead.h")
 set(MYHEAD_DIR /home/lenovo/cppcode)
 
 # ===== 主程序:server =====
 add_executable(server
-    main.cpp
-    net/server.cpp
-    service/service.cpp
-    threadpool/threadpool.cpp
-    proto/myProto.cpp
-    db/Config/MySQLConfig.cpp
-    db/Config/PoolConfig.cpp
-    db/Config/RedisConfig.cpp
-    db/Connection/MySQLConnection.cpp
-    db/Connection/RedisConnection.cpp
-    db/ConnectionPool/ConnectionPool.cpp
-    db/DAO/MySQLDAO.cpp
-    db/DAO/RedisDAO.cpp
+    ${SRC_ROOT}/main.cpp
+    ${SRC_ROOT}/net/server.cpp
+    ${SRC_ROOT}/service/service.cpp
+    ${SRC_ROOT}/threadpool/threadpool.cpp
+    ${SRC_ROOT}/proto/myProto.cpp
+    ${SRC_ROOT}/db/Config/MySQLConfig.cpp
+    ${SRC_ROOT}/db/Config/PoolConfig.cpp
+    ${SRC_ROOT}/db/Config/RedisConfig.cpp
+    ${SRC_ROOT}/db/Connection/MySQLConnection.cpp
+    ${SRC_ROOT}/db/Connection/RedisConnection.cpp
+    ${SRC_ROOT}/db/ConnectionPool/ConnectionPool.cpp
+    ${SRC_ROOT}/db/DAO/MySQLDAO.cpp
+    ${SRC_ROOT}/db/DAO/RedisDAO.cpp
 )
-# db/ 自己是一棵小树：db 里的头互相用 "Connection/AbstractConnection.h" 这种
-# 相对 db 根的写法，所以 db 本身也要进 include 路径
-target_include_directories(server PUBLIC . ${MYHEAD_DIR} db)
+target_include_directories(server PUBLIC ${SRC_ROOT} ${MYHEAD_DIR} ${SRC_ROOT}/db)
 target_link_directories(server PRIVATE /usr/local/lib /usr/lib64/mysql)
 target_link_libraries(server PRIVATE pthread hiredis mysqlclient)
 # hiredis 在 /usr/local/lib，不在默认动态库搜索路径里，运行时也带上

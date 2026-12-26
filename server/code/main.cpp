@@ -1,4 +1,13 @@
 //g++ main.cpp myProto.cpp server.cpp service.cpp threadpool.cpp -pthread
+
+// cd ~/cppcode/network/reactor/server   # 进到 server 源码目录
+// cmake -S . -B build                   # 配置：-S 源码目录=.，-B 构建产物目录=build
+// cmake --build build                   # 编译链接，产出 ./build/server
+// ./build/server                        # 启动服务端
+
+/** 排查
+ * ss -ltnp | grep 172.17.165.43   #显示活着的服务器进程
+ */
 #include"threadpool/threadpool.h"
 #include"net/server.h"
 #include"proto/myProto.h"
@@ -26,9 +35,9 @@ int main()
 
 /************************数据层，池子传给业务层********************************* */
        //1.连接池配置
-       auto mycnf=MySQLConfig::load("config/mysql_pool_json");
-       auto poolcnf=PoolConfig::load("config/mysql_pool_json");
-        auto recnf=RedisConfig::load("config/redis_pool_json");
+       auto mycnf=MySQLConfig::load("code/config/mysql_pool_json");
+       auto poolcnf=PoolConfig::load("code/config/mysql_pool_json");
+        auto recnf=RedisConfig::load("code/config/redis_pool_json");
        if(mycnf==nullopt||poolcnf==nullopt||recnf==nullopt)
        {
           cerr<<"pool config error\n";

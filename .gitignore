@@ -1,7 +1,16 @@
-config/mysql_pool_json
-config/redis_pool_json
+# 构建产物
 build/
-test/
-*.out
 *.o
+*.out
 *.asan
+
+# 本地单测（不进 git）
+server/code/test/
+
+# 本地真实配置（含密码，不入库；模板见 *-example）
+server/code/config/mysql_pool_json
+server/code/config/redis_pool_json
+
+# IDE
+.vs/
+.vscode/

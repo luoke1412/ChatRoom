@@ -35,8 +35,8 @@ void testMysql()
     try
     {
          //获取Mysql连接池
-        optional<MySQLConfig>mycnf=MySQLConfig::load("config/mysql_pool_json");
-        auto poolcnf=PoolConfig::load("config/mysql_pool_json");
+        optional<MySQLConfig>mycnf=MySQLConfig::load(code/config/mysql_pool_json);
+        auto poolcnf=PoolConfig::load(code/config/mysql_pool_json);
         if(poolcnf==nullopt||mycnf==nullopt)
         {
             cerr<<"load error!\n";
@@ -115,8 +115,8 @@ void testRedis()
 {
     try{
     //获取Redis连接池
-        optional<RedisConfig>recnf=RedisConfig::load("config/redis_pool_json");
-        auto poolcnf=PoolConfig::load("config/redis_pool_json");
+        optional<RedisConfig>recnf=RedisConfig::load("code/config/redis_pool_json");
+        auto poolcnf=PoolConfig::load("code/config/redis_pool_json");
         if(poolcnf==nullopt||recnf==nullopt)
         {
             cerr<<"load error!\n";
@@ -204,8 +204,8 @@ void testRedis()
 // (不接的话：异常冒到线程/主线程入口 -> std::terminate -> abort -> 进程死)
 void testWrongConn()
 {
-    optional<MySQLConfig> mycnf=MySQLConfig::load("config/mysql_pool_json");
-    auto poolcnf=PoolConfig::load("config/mysql_pool_json");
+    optional<MySQLConfig> mycnf=MySQLConfig::load(code/config/mysql_pool_json);
+    auto poolcnf=PoolConfig::load(code/config/mysql_pool_json);
     if(!mycnf||!poolcnf){ cerr<<"load error!\n"; return; }
 
     chrono::milliseconds connectTimeout=poolcnf->connectTimeoutSec;
