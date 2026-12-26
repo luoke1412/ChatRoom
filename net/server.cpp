@@ -14,6 +14,15 @@ void Server::initServer()//初始化服务器
         perror("socket error");
         return;
     }
+
+    //设置地址重用，必须在绑定之前
+    int reuse=1;
+    if(setsockopt(sfd,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse))==-1)
+    {
+        perror("setsockopt erorr");
+        return;
+    }
+
     //2.绑定地址
     //sockaddr_in sin;
     sin.sin_family=AF_INET;
@@ -26,13 +35,6 @@ void Server::initServer()//初始化服务器
         return;
     } 
 
-    //设置地址重用
-    int reuse=1;
-    if(setsockopt(sfd,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse))==-1)
-    {
-        perror("setsockopt erorr");
-        return;
-    }
 
     //3.开启监听
     if(listen(sfd,128)==-1)
@@ -93,9 +95,11 @@ void Server::run(threadPool&pool) //启动服务器(epoll架构)
                 int newfd=accept(sfd,(sockaddr*)&cin,&len); 
                 if(newfd==-1)
                 {
+                    sleep(1);
                     perror("accept error");
                     break;
                 }
+                
                 {
                     std::lock_guard<std::mutex>lock(mutex);
                     //存储套接字信息
