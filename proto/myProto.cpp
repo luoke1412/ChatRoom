@@ -30,27 +30,26 @@ void ServerMsg::reserialize(std::string msg_string)
 {
     //一步一步解析
     int off=0;
-    // memcpy(&body_len,msg_string.c_str()+off,sizeof(int));
-    // off+=sizeof(int);
     int type_;
     memcpy(&type_,msg_string.c_str()+off,sizeof(int));
     //大端变小端
     type=ntohl(type_);
-    //std::cout<<"  变之后："<<type;
     off+=sizeof(int);
-    //剩余的部分按类型分类解析
-    if(type==REGISTER||type==LOGIN)
-    {
-        memcpy(myname,msg_string.c_str()+off,NAME);
-        off+=NAME;
-        memcpy(text,msg_string.c_str()+off,TEXT);
-    }
-    else if(type==CHAT)
-    {
-        memcpy(toname,msg_string.c_str()+off,NAME);
-        off+=NAME;
-        memcpy(text,msg_string.c_str()+off,TEXT);
-    }
+    
+    memcpy(myname,msg_string.c_str()+off,NAME);
+    myname[NAME]=0;
+    off+=NAME;
+
+    memcpy(toname,msg_string.c_str()+off,NAME);
+    toname[NAME]=0;
+    off+=NAME;
+
+    memcpy(text,msg_string.c_str()+off,TEXT);
+    text[TEXT]=0;
+    off+=NAME;
+
+    memcpy(timestamp,msg_string.c_str()+off,TIME);
+    timestamp[TIME]=0;
 }
 
 
