@@ -3,6 +3,35 @@
 // cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 // ulimit -n 65535   # 压万级连接前先抬 fd 上限
 // ./build/bench 172.17.165.43 9005 --mode smoke
+
+// 使用方法
+
+// 压测前（每项都重要）：
+
+// ulimit -n 65535        # 当前 shell 的 fd 上限（默认 10240）
+// # server 重编一个 Release 的 build 出正式数字：
+// cd ~/cppcode/network/reactor/server
+// cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel
+// ./build-rel/server     # 在 server/ 目录下跑（配置路径是相对 server/ 的）
+// # 关掉浏览器/VS/Docker 之类，腾出 12 vCPU / 6.7G
+
+// 三个场景命令（另开一个终端跑 bench，再开一个终端用 top -p $(pgrep -x server) 看 server）：
+
+// cd ~/cppcode/network/reactor/bench
+// ulimit -n 65535
+
+// # S0 冒烟：1 条连接全套
+// ./build/bench 172.17.165.43 9005 --mode smoke
+
+// # S1 连接容量：1 万连接，4 线程，每秒建 1000 条，连上保持 10 秒
+// ./build/bench 172.17.165.43 9005 --mode connect --conns 10000 --threads 4 --ramp 1000 --duration 10
+
+// # S4 聊天转发：200 连接 = 100 对，总速率 5000 条/s，跑 10 秒
+// ./build/bench 172.17.165.43 9005 --mode chat --conns 200 --threads 4 --rate 5000 --duration 10
+
+// S4 建议逐档增加压力：--rate 2000（20 连接）→ --rate 5000（200 连接）→ --rate 20000 → --rate 0（
+// 不限速，观察服务器在哪个速率开始吃不下）。S1 如果 failed 很多，先把 --ramp 调小（server 的 listen backlog 是 128，
+// 建立连接太快会被内核丢 SYN）。
 #include "options.h"
 #include "stats.h"
 #include "conn.h"

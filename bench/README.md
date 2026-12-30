@@ -51,6 +51,20 @@ Worker 线程    自己一个 epoll；tryConnect 受 --ramp 限速；epoll_wait 
 - **帧过滤**：登录会触发「xxx：进入聊天室」广播（type 也是 CHAT），压测只认 `B4|` 开头的正文，其它都算 `其它帧`。
 - **账号**：`chat` 模式自动用协议注册 `<prefix>_<id>` / 密码 `p`；第一次跑会插进 MySQL `users` 表，重跑时注册回「已存在」→ 状态机直接去登录，所以重跑不用清库。`smoke` 用 `<prefix>_smoke_<pid>`，每次都是新账号。
 
+## 压测前 / 两次压测之间：清 Redis 离线消息
+
+S4 结束时总有还在路上的消息（尤其压到饱和时，结束瞬间队列里积压几千条）。
+连接一断，服务端就把它们当离线消息写进 `offline:msg:bench_*`，
+下一次登录会被原样推回来——这些是旧消息，时间戳是旧的，延迟全落进 >=100ms 那一格，会污染下一轮的 P95/P99。
+所以每轮 S4 之前清一下压测账号的离线消息：
+
+```bash
+redis-cli -a <你的redis密码> --no-auth-warning --scan --pattern 'offline:msg:bench_*' \
+  | xargs -r redis-cli -a <你的redis密码> --no-auth-warning del
+```
+
+（判断是否被污染：看 `接收` 是否大于 `发送`，大于就是混进了上一轮的离线消息。）
+
 ## 压测客户端核心逻辑（`worker.cpp`）
 
 脚手架：参数、统计、直方图、线程/epoll 循环、限速建连计时、放闸、报告。核心 6 个函数在 `worker.cpp` 后半段：

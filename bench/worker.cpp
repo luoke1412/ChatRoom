@@ -90,9 +90,17 @@ void Worker::run()
 
         // 2) 算 epoll_wait 的超时：
         //    平时 10ms 醒一次做计时检查；
-        //    chat 模式下如果发送方到下一条消息的时间比 10ms 还近，就按那个时间醒，
-        //    否则限速节拍会被 epoll_wait 的 10ms 粒度卡死
+        //    建连节拍 / chat 发送节拍比 10ms 还近的话，按那个时间醒，
+        //    否则节拍会被 epoll_wait 的 10ms 粒度卡死
+        //    （之前 S1 --ramp 1000 启动花了 26s 就是这里没算建连节拍：
+        //      每次醒来只发起 1 条连接、再睡 10ms → 4 线程 × 100 条/s = 400 条/s）
         int timeoutMs = 10;
+        if (nextToStart < conns.size() && opt.ramp > 0)
+        {
+            auto us = std::chrono::duration_cast<std::chrono::microseconds>(nextConnectAt - now).count();
+            int ms = (us <= 0) ? 0 : (int)((us + 999) / 1000);
+            if (ms < timeoutMs) timeoutMs = ms;
+        }
         if (opt.mode == BenchMode::Chat && shared.start.load(std::memory_order_acquire))
         {
             for (BenchConn* cp : conns)
